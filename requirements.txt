@@ -1,0 +1,6 @@
+# Dependencies for the `blueprint` skill.
+# Core (deterministic slice — validate / render / scaffold / drift / capture):
+jsonschema>=4.0
+pyyaml>=6.0
+# Optional (only for the browser MVP in web/):
+#   flask>=3.0

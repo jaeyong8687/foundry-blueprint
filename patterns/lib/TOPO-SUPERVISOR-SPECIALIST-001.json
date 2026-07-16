@@ -1,0 +1,49 @@
+{
+  "id": "TOPO-SUPERVISOR-SPECIALIST-001",
+  "name": "Supervisor routing to focused specialists",
+  "category": "topology",
+  "summary": "A supervisor agent classifies and routes each request to focused specialist agents (agents-as-tools), splitting multi-topic input across specialists.",
+  "applicability": {
+    "any_of": [
+      { "axis": "topic_breadth", "in": ["multi"] }
+    ],
+    "domains": ["customer feedback triage", "IT service desk", "multi-intent assistants"],
+    "signals": [
+      "a single item can be about several things at once",
+      "different items need different kinds of handling (classify vs analyze vs reply)"
+    ]
+  },
+  "parameters": [
+    {
+      "name": "escalation_tier",
+      "type": "boolean",
+      "default": true,
+      "rationale": "Add a senior-model specialist for sensitive / low-confidence / critical items; pairs with MODEL-COST-TIER-ESCALATION-001."
+    }
+  ],
+  "composes_with": ["GATE-HITL-HIGHSTAKES-001", "MODEL-COST-TIER-ESCALATION-001"],
+  "anti_patterns": [
+    "Making the supervisor itself perform specialist work — re-mixes the concerns it exists to separate.",
+    "Routing with an LLM when input is single-topic and deterministic — adds cost and nondeterminism for no benefit."
+  ],
+  "rationale": {
+    "summary": "A single agent mixes concerns and is hard to evaluate and scale; a fixed pipeline cannot handle ambiguous or multi-topic input. A supervisor routing to focused specialists gives the best accuracy / cost / maintainability trade-off.",
+    "alternatives_considered": [
+      { "option": "single_agent", "rejected_because": "Mixes triage, insight and response concerns; hard to evaluate or scale independently." },
+      { "option": "sequential_pipeline", "rejected_because": "Fixed stages cannot handle ambiguous or multi-topic input that needs conditional routing." }
+    ],
+    "evidence": [
+      { "claim": "Supervisor + specialists chosen over single-agent and fixed-pipeline for the customer-feedback system.", "source": "testFoundry/PLAN.md §2", "confidence": "high" },
+      { "claim": "Implemented and verified live as 5 persisted Foundry agents orchestrated via the agents-as-tools pattern.", "source": "testFoundry/PLAN.md §2 (built & verified 2026-06-23)", "confidence": "high" }
+    ]
+  },
+  "blueprint_fragment": {
+    "topology": {
+      "pattern": "supervisor_specialists",
+      "entry_agent": "supervisor",
+      "rationale": {
+        "summary": "Supervisor classifies, splits multi-topic input, routes to focused specialists, and enforces guardrails."
+      }
+    }
+  }
+}

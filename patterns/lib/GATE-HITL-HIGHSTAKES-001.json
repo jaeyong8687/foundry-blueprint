@@ -1,0 +1,87 @@
+{
+  "id": "GATE-HITL-HIGHSTAKES-001",
+  "name": "Human-in-the-loop on high-stakes actions",
+  "category": "gate",
+  "summary": "Hold the system's output for human approval before any high-stakes or irreversible external action, instead of auto-executing.",
+  "applicability": {
+    "any_of": [
+      { "axis": "decision_stakes", "in": ["high"] },
+      { "axis": "action_reversibility", "in": ["irreversible"] },
+      { "axis": "regulatory_regime", "in": ["regulated"] }
+    ],
+    "domains": ["insurance claims", "loan underwriting", "billing / refunds", "complaint handling"],
+    "signals": [
+      "some decisions commit money or legal exposure",
+      "a wrong automated action can't be easily undone",
+      "a regulator could ask us to justify this later"
+    ]
+  },
+  "parameters": [
+    {
+      "name": "trigger_conditions",
+      "type": "string[]",
+      "default": [
+        "priority == critical",
+        "category in {billing, legal, complaint}",
+        "sentiment == very_negative",
+        "model_confidence < threshold",
+        "outbound refund or commitment"
+      ],
+      "rationale": "The conditions that route an item to human approval; tune per domain risk appetite."
+    },
+    {
+      "name": "owner_role",
+      "type": "string",
+      "default": "ops_reviewer",
+      "rationale": "Who is accountable when the gate fires."
+    },
+    {
+      "name": "audit_required",
+      "type": "boolean",
+      "default": true,
+      "rationale": "Record every firing for compliance and later defensibility."
+    }
+  ],
+  "composes_with": ["TOPO-SUPERVISOR-SPECIALIST-001", "MODEL-COST-TIER-ESCALATION-001"],
+  "anti_patterns": [
+    "Fully automating irreversible actions and relying on post-hoc audit to catch errors.",
+    "QA-sampling only a fraction of outputs — misses the high-stakes tail this gate exists to catch."
+  ],
+  "rationale": {
+    "summary": "For regulated, irreversible, or high-stakes actions, a wrong automated decision cannot be cheaply unwound, so the design must pause for human approval before the external side-effect — not detect the error afterwards.",
+    "alternatives_considered": [
+      { "option": "full_auto with post-hoc audit", "rejected_because": "Regulated or irreversible actions can't be unwound once executed; auditing after the fact doesn't prevent the harm." },
+      { "option": "sampling-based QA", "rejected_because": "Reviewing a random sample misses the specific high-stakes tail cases the gate is meant to catch." }
+    ],
+    "evidence": [
+      { "claim": "HITL fires on critical priority, billing/legal/complaint category, very-negative sentiment, low confidence, or any outbound refund/commitment.", "source": "testFoundry/PLAN.md §1 (HITL triggers)", "confidence": "high" },
+      { "claim": "Verified live: a Korean double-charge/refund case was routed to the senior tier and held in HITL rather than auto-sent.", "source": "testFoundry/PLAN.md §2", "confidence": "high" }
+    ]
+  },
+  "blueprint_fragment": {
+    "governance": {
+      "gates": [
+        {
+          "id": "hitl-high-stakes",
+          "name": "Human approval for high-stakes items",
+          "trigger": {
+            "description": "High-stakes, irreversible, or regulated items require human approval before any outbound action.",
+            "conditions": [
+              "priority == critical",
+              "category in {billing, legal, complaint}",
+              "sentiment == very_negative",
+              "confidence < threshold",
+              "outbound refund or commitment"
+            ]
+          },
+          "action": "require_human_approval",
+          "owner_role": "ops_reviewer",
+          "audit_required": true,
+          "rationale": {
+            "summary": "Irreversible / regulated actions must pause for human sign-off; post-hoc audit cannot undo the harm."
+          }
+        }
+      ]
+    }
+  }
+}

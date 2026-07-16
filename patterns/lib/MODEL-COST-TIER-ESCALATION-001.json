@@ -1,0 +1,67 @@
+{
+  "id": "MODEL-COST-TIER-ESCALATION-001",
+  "name": "Cost-tiered model routing with escalation",
+  "category": "model-strategy",
+  "summary": "Run the bulk of traffic on a cheap, fast model and escalate only hard, sensitive, or low-confidence items to a stronger model.",
+  "applicability": {
+    "all_of": [
+      { "axis": "volume", "in": ["medium", "high"] }
+    ],
+    "any_of": [
+      { "axis": "decision_stakes", "in": ["high"] },
+      { "axis": "data_sensitivity", "in": ["pii", "regulated_special"] }
+    ],
+    "domains": ["high-volume triage", "content moderation", "support automation"],
+    "signals": [
+      "most items are easy but a minority are hard or sensitive",
+      "cost per item matters at this volume"
+    ]
+  },
+  "parameters": [
+    {
+      "name": "escalation_conditions",
+      "type": "string[]",
+      "default": ["sensitive == true", "confidence < 0.7", "priority == critical"],
+      "rationale": "When to route to the stronger model instead of the bulk model."
+    },
+    {
+      "name": "confidence_threshold",
+      "type": "number",
+      "default": 0.7,
+      "rationale": "Confidence below this escalates to the stronger tier."
+    }
+  ],
+  "composes_with": ["TOPO-SUPERVISOR-SPECIALIST-001", "GATE-HITL-HIGHSTAKES-001"],
+  "anti_patterns": [
+    "Running every item on the strong model — cost explodes with no quality gain on easy items.",
+    "Using the cheap model for fraud / risk checks where a miss is expensive — recall collapses."
+  ],
+  "rationale": {
+    "summary": "At volume, most items are easy and cheap to handle, while a minority are hard or sensitive and worth a stronger model; tiering captures quality where it matters without paying premium cost on every item.",
+    "alternatives_considered": [
+      { "option": "single strong model for everything", "rejected_because": "Pays premium cost on the easy majority for no measurable quality gain." },
+      { "option": "single cheap model for everything", "rejected_because": "Fails the hard / sensitive minority where reasoning quality changes the outcome." }
+    ],
+    "evidence": [
+      { "claim": "Triage / insight / routine replies run on gpt-4.1-mini; sensitive replies escalate to gpt-4.1; embeddings on text-embedding-3-large.", "source": "testFoundry/PLAN.md §3", "confidence": "high" },
+      { "claim": "Escalation routes to the senior gpt-4.1 specialist when sensitive, confidence < 0.7, or priority is critical.", "source": "testFoundry/PLAN.md §2", "confidence": "high" }
+    ]
+  },
+  "blueprint_fragment": {
+    "decisions": [
+      {
+        "id": "model-cost-tiering",
+        "decision": "Model routing strategy",
+        "choice": "Cost-tiered: bulk model for routine items, escalation model for sensitive / low-confidence / critical items, embeddings for semantic dedup.",
+        "reversible": true,
+        "rationale": {
+          "summary": "Captures quality on the hard minority without paying premium cost on the easy majority.",
+          "alternatives_considered": [
+            { "option": "single strong model", "rejected_because": "Premium cost on easy items for no quality gain." },
+            { "option": "single cheap model", "rejected_because": "Fails the hard / sensitive minority." }
+          ]
+        }
+      }
+    ]
+  }
+}

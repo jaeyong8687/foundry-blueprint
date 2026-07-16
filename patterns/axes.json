@@ -1,0 +1,55 @@
+{
+  "$comment": "Intent axes — the controlled vocabulary the interview fills and patterns match on. Single source of truth shared by patterns/ (applicability), the generator, and the interview. Diversity lives HERE as a small curated axis set, not as per-pattern parameter sprawl.",
+  "axes": [
+    {
+      "axis": "regulatory_regime",
+      "description": "Regulatory exposure of the workload.",
+      "values": ["none", "internal_policy", "regulated"]
+    },
+    {
+      "axis": "data_sensitivity",
+      "description": "Sensitivity of the data the system touches (regulated_special = PHI / financial / special-category).",
+      "values": ["public", "internal", "pii", "regulated_special"]
+    },
+    {
+      "axis": "action_reversibility",
+      "description": "Whether the system's external actions can be cheaply undone.",
+      "values": ["reversible", "irreversible"]
+    },
+    {
+      "axis": "decision_stakes",
+      "description": "Cost of a wrong decision.",
+      "values": ["low", "high"]
+    },
+    {
+      "axis": "autonomy_level",
+      "description": "How much the system is allowed to act without a human.",
+      "values": ["assistive", "supervised", "autonomous"]
+    },
+    {
+      "axis": "volume",
+      "description": "Throughput of items the system handles.",
+      "values": ["low", "medium", "high"]
+    },
+    {
+      "axis": "latency_sla",
+      "description": "Response-time expectation.",
+      "values": ["batch", "interactive", "realtime"]
+    },
+    {
+      "axis": "input_shape",
+      "description": "Dominant input form.",
+      "values": ["structured", "text", "document", "multimodal"]
+    },
+    {
+      "axis": "topic_breadth",
+      "description": "Whether an incoming item is single-intent or multi-topic / ambiguous.",
+      "values": ["single", "multi"]
+    },
+    {
+      "axis": "system_of_record",
+      "description": "Primary backend the system writes to.",
+      "values": ["none", "ticketing", "crm", "erp", "custom"]
+    }
+  ]
+}

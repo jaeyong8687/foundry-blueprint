@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blueprint — intent to agentic-system design</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --border:#30363d; --fg:#e6edf3; --muted:#8b949e;
+          --accent:#2f81f7; --accent2:#238636; --warn:#d29922; --danger:#f85149; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+         background:var(--bg); color:var(--fg); }
+  header { padding:18px 24px; border-bottom:1px solid var(--border); display:flex; align-items:baseline; gap:12px; }
+  header h1 { font-size:17px; margin:0; font-weight:600; }
+  header .sub { color:var(--muted); font-size:13px; }
+  main { max-width:920px; margin:0 auto; padding:28px 24px 80px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:22px; margin-bottom:18px; }
+  h2 { font-size:15px; margin:0 0 14px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; font-weight:600; }
+  textarea { width:100%; min-height:92px; background:#0d1117; color:var(--fg); border:1px solid var(--border);
+             border-radius:8px; padding:12px; font:inherit; resize:vertical; }
+  button { font:inherit; cursor:pointer; border:1px solid var(--border); background:#21262d; color:var(--fg);
+           border-radius:8px; padding:10px 16px; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  button.go { background:var(--accent2); border-color:var(--accent2); color:#fff; font-weight:600; }
+  button:disabled { opacity:.5; cursor:default; }
+  .choices { display:flex; flex-direction:column; gap:10px; margin:16px 0; }
+  .choice { text-align:left; padding:14px 16px; border-radius:9px; }
+  .choice:hover { border-color:var(--accent); }
+  .choice.rec { border-color:#1f6feb55; }
+  .choice .tag { color:var(--accent); font-size:12px; margin-left:8px; }
+  .qhead { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:6px; }
+  .qhead .step { color:var(--muted); font-size:13px; }
+  .qtext { font-size:18px; font-weight:600; margin:4px 0 6px; }
+  .bar { height:4px; background:#21262d; border-radius:3px; overflow:hidden; margin-top:14px; }
+  .bar > i { display:block; height:100%; width:100%; transform:scaleX(0); transform-origin:left;
+             background:var(--accent); transition:transform .25s; }
+  .freeform { display:flex; gap:10px; margin-top:6px; }
+  .freeform input { flex:1; background:#0d1117; color:var(--fg); border:1px solid var(--border); border-radius:8px; padding:10px; }
+  .pill { display:inline-block; padding:3px 10px; border-radius:999px; font-size:12px; border:1px solid var(--border); margin:0 6px 6px 0; }
+  .pill.ok { border-color:#238636; color:#3fb950; }
+  .pill.warn { border-color:#9e6a03; color:var(--warn); }
+  .md { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:8px 26px 26px; }
+  .md h1 { font-size:24px; border-bottom:1px solid var(--border); padding-bottom:10px; }
+  .md h2 { color:var(--fg); text-transform:none; letter-spacing:0; font-size:19px; margin-top:26px; }
+  .md h3 { font-size:16px; }
+  .md table { border-collapse:collapse; width:100%; margin:12px 0; font-size:13.5px; }
+  .md th, .md td { border:1px solid var(--border); padding:7px 10px; text-align:left; vertical-align:top; }
+  .md th { background:#0d1117; }
+  .md code { background:#0d1117; padding:1px 5px; border-radius:4px; font-size:12.5px; }
+  .md blockquote { border-left:3px solid var(--warn); margin:12px 0; padding:6px 14px; color:var(--muted); background:#1c1a12; border-radius:0 6px 6px 0; }
+  .md .mermaid { background:#fff; border-radius:8px; padding:14px; margin:14px 0; text-align:center; }
+  .toolbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:16px; }
+  .muted { color:var(--muted); }
+  .hidden { display:none; }
+  .banner { padding:12px 16px; border-radius:9px; margin-bottom:16px; font-size:14px; }
+  .banner.ok { background:#12261a; border:1px solid #238636; }
+  .banner.warn { background:#1c1a12; border:1px solid #9e6a03; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🧭 Blueprint</h1>
+  <span class="sub">free-text intent → guided interview → a reviewable architecture BLUEPRINT.md</span>
+</header>
+<main>
+
+  <!-- Step 1: intent -->
+  <section id="intentCard" class="card">
+    <h2>1 · What do you want to build?</h2>
+    <textarea id="intent" placeholder="e.g. A voice agent that handles inbound customer complaint calls, resolves routine ones, and hands off risky cases to a human."></textarea>
+    <div style="margin-top:14px"><button class="primary" onclick="start()">Start the interview →</button></div>
+    <p class="muted" style="margin-bottom:0">The agent interviews you one question at a time (guess-and-react), then designs a governed, rationale-bearing blueprint you can review.</p>
+  </section>
+
+  <!-- Step 2: interview -->
+  <section id="qCard" class="card hidden">
+    <h2>2 · Interview</h2>
+    <div class="qhead"><span class="muted" id="qAxis"></span><span class="step" id="qStep"></span></div>
+    <div class="qtext" id="qText"></div>
+    <div class="choices" id="qChoices"></div>
+    <div class="freeform">
+      <input id="qFree" placeholder="…or type your own answer">
+      <button onclick="answerFree()">Send</button>
+    </div>
+    <div class="bar"><i id="qBar" style="width:0%"></i></div>
+  </section>
+
+  <!-- Step 3: blueprint -->
+  <section id="resultCard" class="hidden">
+    <div id="banner"></div>
+    <div class="toolbar">
+      <button class="go" id="approveBtn" onclick="approve()">✔ Approve design</button>
+      <button onclick="download()">⭳ Download blueprint.json</button>
+      <button onclick="location.reload()">↺ New</button>
+      <span id="coverage"></span>
+    </div>
+    <div class="md" id="md"></div>
+  </section>
+
+</main>
+<script>
+mermaid.initialize({ startOnLoad:false, theme:"default", securityLevel:"loose" });
+let SID=null, RESULT=null;
+
+async function post(url, body){
+  const r = await fetch(url, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  return r.json();
+}
+async function start(){
+  const intent = document.getElementById("intent").value.trim();
+  if(!intent){ alert("Describe what you want to build first."); return; }
+  const d = await post("/api/start", {intent});
+  if(d.error){ alert(d.error); return; }
+  SID = d.sid;
+  document.getElementById("intentCard").classList.add("hidden");
+  document.getElementById("qCard").classList.remove("hidden");
+  renderQ(d);
+}
+function renderQ(d){
+  const q = d.question;
+  document.getElementById("qAxis").textContent = q.axis.replace(/_/g," ");
+  document.getElementById("qStep").textContent = `${d.step} / ${d.total}`;
+  document.getElementById("qText").textContent = q.q;
+  document.getElementById("qBar").style.transform = "scaleX(" + ((d.step-1)/d.total) + ")";
+  const box = document.getElementById("qChoices"); box.innerHTML="";
+  q.choices.forEach((c,i)=>{
+    const b=document.createElement("button");
+    b.className="choice"+(i===0?" rec":"");
+    b.innerHTML = c.label + (i===0?'<span class="tag">recommended</span>':"");
+    b.onclick=()=>submit(q.axis, c.value);
+    box.appendChild(b);
+  });
+  document.getElementById("qFree").value="";
+}
+async function submit(axis, value){
+  const d = await post("/api/answer", {sid:SID, axis, value});
+  if(d.error){ alert(d.error); return; }
+  if(d.done){ showResult(d); } else { renderQ(d); }
+}
+function answerFree(){
+  const v = document.getElementById("qFree").value.trim();
+  if(!v) return;
+  const axis = document.getElementById("qAxis").textContent.replace(/ /g,"_");
+  submit(axis, v);
+}
+async function showResult(d){
+  RESULT = d;
+  document.getElementById("qCard").classList.add("hidden");
+  const res = document.getElementById("resultCard"); res.classList.remove("hidden");
+  // banner
+  const b = document.getElementById("banner");
+  b.className = "banner " + (d.valid ? "ok":"warn");
+  b.innerHTML = d.valid
+    ? "✓ <b>Valid draft blueprint generated.</b> Review it below — sections marked ⚠️ still need your input before this is build-ready."
+    : "⚠️ Blueprint has validation errors: " + JSON.stringify(d.errors);
+  // coverage pills
+  const cov = document.getElementById("coverage");
+  let html = "";
+  if(d.patterns.length) d.patterns.forEach(p=> html += `<span class="pill ok" title="${p.why.join(', ')}">✓ ${p.id}</span>`);
+  else html += `<span class="pill warn">no curated pattern matched — uncurated design</span>`;
+  (d.flagged||[]).forEach(f=> html += `<span class="pill warn">⚠ ${f}</span>`);
+  cov.innerHTML = html;
+  // markdown -> html, then render mermaid
+  renderMarkdown(d.markdown);
+}
+function renderMarkdown(md){
+  const el = document.getElementById("md");
+  // extract mermaid blocks so marked doesn't mangle them
+  const blocks=[];
+  md = md.replace(/```mermaid\n([\s\S]*?)```/g,(m,code)=>{ blocks.push(code); return `@@MERMAID${blocks.length-1}@@`; });
+  el.innerHTML = marked.parse(md);
+  // swap placeholders (they land inside <p> after marked)
+  el.innerHTML = el.innerHTML.replace(/@@MERMAID(\d+)@@/g,(m,i)=>`<div class="mermaid">${blocks[i]}</div>`);
+  document.querySelectorAll(".md .mermaid").forEach((n,i)=> n.id="mmd"+i);
+  mermaid.run({ querySelector:".md .mermaid" });
+}
+function approve(){
+  if(!RESULT) return;
+  RESULT.blueprint.meta.status="approved";
+  document.getElementById("approveBtn").textContent="✔ Approved";
+  document.getElementById("approveBtn").disabled=true;
+  const b=document.getElementById("banner"); b.className="banner ok";
+  b.innerHTML="✓ <b>Approved.</b> In the full skill this now scaffolds real Foundry resources "
+    +"(<code>azure.yaml</code> → <code>azd provision</code> → <code>azd deploy</code>) and enforces the design via a CI drift-check.";
+}
+function download(){
+  if(!RESULT) return;
+  const blob=new Blob([JSON.stringify(RESULT.blueprint,null,2)],{type:"application/json"});
+  const a=document.createElement("a"); a.href=URL.createObjectURL(blob);
+  a.download=(RESULT.blueprint.meta.id||"blueprint")+".blueprint.json"; a.click();
+}
+</script>
+</body>
+</html>

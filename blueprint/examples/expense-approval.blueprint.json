@@ -1,0 +1,273 @@
+{
+  "meta": {
+    "id": "bp-expense-approval",
+    "title": "Employee Expense Report Triage & Approval — Agentic System",
+    "version": "1.0.0",
+    "status": "draft",
+    "created_at": "2026-07-06T00:00:00Z",
+    "updated_at": "2026-07-06T00:00:00Z",
+    "authors": ["jaeyonglee@microsoft.com"],
+    "provenance": {
+      "generated_by": "blueprint (interview -> match -> generate), wedge test",
+      "reference_patterns": ["TOPO-SUPERVISOR-SPECIALIST-001", "GATE-HITL-HIGHSTAKES-001", "MODEL-COST-TIER-ESCALATION-001"],
+      "interview_summary": "Intent: triage ~few-thousand employee expense reports/month, check receipts vs T&E policy, auto-approve routine, escalate risky/over-threshold/policy-violating to a human approver. Axes: internal_policy, pii, irreversible, high-stakes, supervised, medium volume, interactive, document input, multi-topic, ERP system-of-record. FLAGGED gaps (no curated pattern): receipt/document extraction, ERP integration, multilingual handling."
+    }
+  },
+
+  "intent": {
+    "business_objective": "Speed up employee expense-report processing by auto-handling routine reports and drafting decisions, while keeping every risky or policy-violating report under human Finance sign-off.",
+    "actors": ["Employees (report submitters)", "Finance processing staff", "Finance approvers"],
+    "success_metrics": [
+      { "name": "Auto-approval precision on routine", "target": ">= 98%", "measurement": "vs labeled gold set (no policy violation missed)", "baseline": "manual, unmeasured" },
+      { "name": "HITL recall on risky/over-threshold", "target": "100%", "measurement": "risky reports correctly held for human approval", "baseline": "n/a" },
+      { "name": "Processing latency", "target": "p95 < 60s / report", "measurement": "trace timestamps" },
+      { "name": "Cost per report", "target": "< $0.10", "measurement": "token + infra spend / reports" }
+    ],
+    "constraints": [
+      { "kind": "integration", "statement": "Approved/held results must be written to the finance/ERP system." },
+      { "kind": "language", "statement": "Receipts and reports may be in multiple languages; extraction must handle them." },
+      { "kind": "regulatory", "statement": "Financial controls: every automated decision must be auditable; T&E policy is the rulebook." },
+      { "kind": "integration", "statement": "Input includes receipt images and PDFs that must be parsed into structured line items." }
+    ],
+    "stakeholders": [
+      { "role": "Finance operations lead", "accountable_for": "Approval quality, SLAs, throughput" },
+      { "role": "Finance approver", "accountable_for": "Sign-off on risky / over-threshold reimbursements" },
+      { "role": "Internal audit / controller", "accountable_for": "Auditability and policy compliance" }
+    ]
+  },
+
+  "decisions": [
+    {
+      "id": "model-cost-tiering",
+      "decision": "Model routing strategy",
+      "choice": "Cost-tiered: bulk model for routine extraction/policy checks, escalation model for risky / low-confidence / over-threshold reports.",
+      "reversible": true,
+      "rationale": {
+        "summary": "Most reports are routine and cheap to handle; a minority are risky and worth a stronger model. Tiering captures quality where it matters without premium cost on every report.",
+        "alternatives_considered": [
+          { "option": "single strong model", "rejected_because": "Premium cost on the easy majority for no quality gain." },
+          { "option": "single cheap model", "rejected_because": "Fails the risky / over-threshold minority where a miss is expensive." }
+        ]
+      }
+    },
+    {
+      "id": "d-erp-backend",
+      "decision": "System-of-record integration",
+      "choice": "Write decisions to the finance/ERP system via its API (e.g., SAP Concur / Dynamics 365 Finance).",
+      "reversible": false,
+      "rationale": {
+        "summary": "The report result must land where reimbursement and audit already live; the ERP is the enterprise system of record.",
+        "alternatives_considered": [
+          { "option": "Standalone DB only", "rejected_because": "No reimbursement workflow, approval routing, or audit trail out of the box." }
+        ]
+      }
+    },
+    {
+      "id": "d-doc-extraction",
+      "decision": "Receipt / document extraction (UNCURATED — flagged)",
+      "choice": "Extract structured line items + language from receipt images/PDFs before any policy reasoning.",
+      "reversible": true,
+      "rationale": {
+        "summary": "GOVERNANCE SMELL: no curated pattern covers document extraction; this is an uncurated design decision the architect must scrutinize. Real options are stated but not pattern-backed.",
+        "alternatives_considered": [
+          { "option": "Azure AI Document Intelligence (prebuilt receipt model)", "rejected_because": "Chosen as primary; listed here for the architect to confirm vs the alternative." },
+          { "option": "Multimodal LLM direct extraction", "rejected_because": "Higher cost/latency per receipt at volume; less deterministic field extraction — but simpler pipeline. Architect must decide." }
+        ]
+      }
+    },
+    {
+      "id": "d-hitl-scope",
+      "decision": "Human-in-the-loop scope",
+      "choice": "Auto-handle routine within policy and threshold; require human Finance approval for risky, over-threshold, or policy-violating reports.",
+      "reversible": true,
+      "rationale": {
+        "summary": "Reimbursement is money leaving the company and is hard to claw back; automation covers routine volume while risk stays under human control.",
+        "alternatives_considered": [
+          { "option": "Full automation with post-hoc audit", "rejected_because": "Irreversible payouts can't be unwound; auditing after the fact doesn't prevent the loss." }
+        ]
+      }
+    }
+  ],
+
+  "agents": [
+    {
+      "id": "a-supervisor",
+      "name": "ExpenseSupervisor",
+      "role": "Entry point; orchestrates specialists, persists results to ERP, enforces the HITL gate.",
+      "responsibilities": ["Intake report + receipts", "Route to specialists", "Apply threshold/confidence escalation", "Persist decision + audit record"],
+      "model": { "deployment": "gpt-4.1-mini", "tier": "bulk", "rationale": { "summary": "Orchestration is light reasoning; cheap tier suffices." } },
+      "tools": [
+        { "name": "extract", "type": "sub_agent", "purpose": "Delegate receipt extraction." },
+        { "name": "policy_check", "type": "sub_agent", "purpose": "Delegate policy evaluation." },
+        { "name": "draft_decision", "type": "sub_agent", "purpose": "Routine approve/reject drafting." },
+        { "name": "senior_review", "type": "sub_agent", "purpose": "Escalated review drafting." },
+        { "name": "write_to_erp", "type": "function", "purpose": "Persist decision + open reimbursement record in ERP." },
+        { "name": "list_pending_approvals", "type": "function", "purpose": "Show the HITL queue." }
+      ],
+      "autonomy": "gated",
+      "inputs": "Expense report + attached receipt images/PDFs.",
+      "outputs": "Decision record: approved / held-for-approval / rejected, with ERP ids and audit trail.",
+      "rationale": {
+        "summary": "A supervisor isolates orchestration and guardrails from specialist logic, improving evaluability and keeping the HITL enforcement in one accountable place.",
+        "alternatives_considered": [
+          { "option": "Single agent with all tools", "rejected_because": "Mixes extraction, policy, and approval concerns; hard to evaluate, cost-tier, or audit." }
+        ]
+      }
+    },
+    {
+      "id": "a-extractor",
+      "name": "ReceiptExtractor",
+      "role": "Parses receipt images/PDFs into structured line items; detects language and currency.",
+      "model": { "deployment": "gpt-4.1-mini", "tier": "bulk", "rationale": { "summary": "Pairs with a document-extraction service; light reasoning over extracted fields." } },
+      "tools": [
+        { "name": "extract_receipt", "type": "function", "purpose": "OCR/extract line items, amounts, dates, vendor, currency." },
+        { "name": "normalize_currency", "type": "function", "purpose": "Convert to reporting currency." }
+      ],
+      "autonomy": "full_auto",
+      "inputs": "Receipt image/PDF.",
+      "outputs": "Structured line items: vendor, date, amount, currency, category, confidence.",
+      "rationale": { "summary": "UNCURATED capability (flagged): document extraction has no curated pattern; isolating it lets the architect swap the extraction backend without touching policy logic." }
+    },
+    {
+      "id": "a-policy",
+      "name": "PolicyChecker",
+      "role": "Evaluates extracted line items against the T&E policy; flags violations, over-threshold, and missing receipts.",
+      "model": { "deployment": "gpt-4.1-mini", "tier": "bulk", "rationale": { "summary": "Rule-guided checking; cheap and fast at volume." } },
+      "tools": [
+        { "name": "check_policy", "type": "function", "purpose": "Apply T&E rules; return violations + severity." },
+        { "name": "check_threshold", "type": "function", "purpose": "Compare totals to auto-approval threshold." }
+      ],
+      "autonomy": "full_auto",
+      "inputs": "Structured line items.",
+      "outputs": "Compact JSON: violations, over_threshold, risk_score, confidence.",
+      "rationale": { "summary": "Separating policy evaluation makes it independently measurable and emits the risk signal that drives escalation and the HITL gate." }
+    },
+    {
+      "id": "a-approval",
+      "name": "RoutineApprovalDrafter",
+      "role": "Drafts approve/reject decisions for routine, in-policy, under-threshold reports.",
+      "model": { "deployment": "gpt-4.1-mini", "tier": "bulk", "rationale": { "summary": "Routine decisions are well within the cheap tier." } },
+      "tools": [ { "name": "submit_decision", "type": "function", "purpose": "Submit routine decision through the gate." } ],
+      "autonomy": "gated",
+      "inputs": "Policy result for a routine report.",
+      "outputs": "Decision submitted (auto-approved or rejected with reason).",
+      "rationale": { "summary": "Keeps cost low for the routine majority of reports." }
+    },
+    {
+      "id": "a-senior",
+      "name": "SeniorReviewer",
+      "role": "Handles risky / over-threshold / low-confidence reports on the stronger model, drafting a recommendation for the human approver.",
+      "model": { "deployment": "gpt-4.1", "tier": "escalation", "rationale": { "summary": "Risky reimbursements justify stronger reasoning to reduce costly errors." } },
+      "tools": [ { "name": "submit_decision", "type": "function", "purpose": "Submit escalated recommendation (held for human approval)." } ],
+      "autonomy": "gated",
+      "inputs": "Policy result flagged risky/over-threshold/low-confidence.",
+      "outputs": "Recommendation submitted, held for Finance approval.",
+      "rationale": { "summary": "Quality where it matters; only the risky minority pays the premium model cost." }
+    }
+  ],
+
+  "topology": {
+    "pattern": "supervisor_specialists",
+    "entry_agent": "a-supervisor",
+    "edges": [
+      { "from": "a-supervisor", "to": "a-extractor", "kind": "delegates_to" },
+      { "from": "a-supervisor", "to": "a-policy", "kind": "delegates_to" },
+      { "from": "a-supervisor", "to": "a-approval", "kind": "delegates_to", "condition": "NOT over_threshold AND no_violation AND confidence >= 0.7" },
+      { "from": "a-supervisor", "to": "a-senior", "kind": "escalates_to", "condition": "over_threshold OR has_violation OR confidence < 0.7" }
+    ],
+    "rationale": {
+      "summary": "A supervisor routing to focused specialists gives the best accuracy/cost/maintainability trade-off and enables threshold- and confidence-based model escalation.",
+      "alternatives_considered": [
+        { "option": "Single agent", "rejected_because": "Mixes extraction, policy, and approval; cannot cost-tier or evaluate per capability." },
+        { "option": "Fixed sequential pipeline", "rejected_because": "Cannot conditionally route risky vs routine reports to different handling." }
+      ]
+    }
+  },
+
+  "governance": {
+    "gates": [
+      {
+        "id": "hitl-high-stakes",
+        "name": "Human approval for risky reports",
+        "trigger": {
+          "description": "Risky, over-threshold, or policy-violating reports require human Finance approval before any reimbursement is committed.",
+          "conditions": [
+            "over_threshold == true",
+            "has_policy_violation == true",
+            "risk_score >= threshold",
+            "confidence < 0.7",
+            "suspected duplicate or fraud"
+          ]
+        },
+        "action": "require_human_approval",
+        "owner_role": "Finance approver",
+        "audit_required": true,
+        "rationale": {
+          "summary": "Reimbursement is an irreversible payout; the design must pause for human sign-off before committing money, not detect the error afterwards."
+        }
+      },
+      {
+        "id": "g-audit-log",
+        "name": "Decision audit logging",
+        "trigger": { "description": "Every automated decision is logged for financial audit.", "conditions": ["always"] },
+        "action": "log_only",
+        "owner_role": "Internal audit / controller",
+        "audit_required": true,
+        "rationale": { "summary": "Financial controls require every decision to be defensible and traceable later." }
+      }
+    ],
+    "policies": [
+      { "name": "Receipt retention", "statement": "Define retention window for receipt images and decision records.", "rationale": { "summary": "Data minimization and audit compliance." } }
+    ],
+    "compliance_frameworks": ["Internal T&E policy", "SOX-adjacent financial controls"]
+  },
+
+  "data": {
+    "sources": [
+      { "name": "Expense reports", "kind": "structured", "phase": "phase 1" },
+      { "name": "Receipt images / PDFs", "kind": "document", "phase": "phase 1" }
+    ],
+    "pipeline_stages": ["ingest", "extract receipt", "detect language", "normalize currency", "policy check", "decide/escalate", "persist to ERP + audit"],
+    "stores": [
+      { "name": "ERP / finance system", "purpose": "Reimbursement records, approval routing, audit." },
+      { "name": "Blob", "purpose": "Receipt images/PDFs." }
+    ],
+    "lineage": "Report + receipts -> extract -> normalize -> policy check -> decide (auto | held) -> persist to ERP with audit record."
+  },
+
+  "evaluation": {
+    "gold_set": { "size": 60, "source": "Labeled historical expense reports", "labels": ["policy_violation", "over_threshold", "correct_decision"] },
+    "metrics": [
+      { "name": "Auto-approval precision", "target": ">= 98%", "measurement": "no policy violation auto-approved" },
+      { "name": "HITL recall (risky/over-threshold)", "target": "100%", "measurement": "held when it should be" }
+    ],
+    "release_gate": "Auto-approval precision >= 98% AND HITL recall = 100% on risky/over-threshold AND p95 latency < 60s",
+    "continuous": true
+  },
+
+  "cost": {
+    "assumptions": "~3K reports/month, receipt extraction + policy check on bulk model, ~10% escalated to gpt-4.1.",
+    "components": [
+      { "name": "Extraction + policy gpt-4.1-mini", "monthly_low_usd": 15, "monthly_high_usd": 30 },
+      { "name": "Escalation gpt-4.1", "monthly_low_usd": 10, "monthly_high_usd": 25 },
+      { "name": "Document Intelligence (receipts)", "monthly_low_usd": 10, "monthly_high_usd": 40 },
+      { "name": "Hosted Agent / Container Apps", "monthly_low_usd": 50, "monthly_high_usd": 150 }
+    ],
+    "envelope_usd": { "low": 85, "high": 245 }
+  },
+
+  "deployment": {
+    "target_platform": "foundry_agents",
+    "foundry": {
+      "project": "jy-test",
+      "agent_mapping": [
+        { "agent_id": "a-supervisor", "foundry_agent_name": "ExpenseSupervisor" },
+        { "agent_id": "a-extractor", "foundry_agent_name": "ReceiptExtractor" },
+        { "agent_id": "a-policy", "foundry_agent_name": "PolicyChecker" },
+        { "agent_id": "a-approval", "foundry_agent_name": "RoutineApprovalDrafter" },
+        { "agent_id": "a-senior", "foundry_agent_name": "SeniorReviewer" }
+      ]
+    },
+    "status": "not_deployed"
+  }
+}

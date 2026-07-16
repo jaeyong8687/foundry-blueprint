@@ -1,0 +1,292 @@
+{
+  "meta": {
+    "id": "bp-customer-feedback",
+    "title": "Customer Feedback Triage & Response — Agentic System",
+    "version": "1.0.0",
+    "status": "deployed",
+    "created_at": "2026-06-23T00:00:00Z",
+    "updated_at": "2026-06-24T00:00:00Z",
+    "authors": ["jaeyonglee@microsoft.com"],
+    "provenance": {
+      "generated_by": "human+AI session (manual dry-run of Intent → System)",
+      "reference_patterns": ["supervisor-specialists", "cost-tiered-routing", "human-in-the-loop-gate"],
+      "interview_summary": "Intent: triage customer feedback at ~10K items/month. Elicited: ServiceNow ticketing, PostgreSQL store, multilingual, HITL where necessary, Reddit/social first source."
+    }
+  },
+
+  "intent": {
+    "business_objective": "Triage incoming customer feedback and draft responses consistently, safely, and multilingually — reducing manual handling while keeping high-stakes cases under human control.",
+    "actors": ["Customers (feedback authors)", "Support operators", "Approvers (Finance/Legal)"],
+    "success_metrics": [
+      { "name": "Triage accuracy", "target": ">= 85%", "measurement": "vs. labeled gold set", "baseline": "manual, unmeasured" },
+      { "name": "HITL recall on high-stakes", "target": "100%", "measurement": "billing/legal/critical items correctly held", "baseline": "n/a" },
+      { "name": "Triage latency", "target": "p95 < 10s", "measurement": "App Insights traces" },
+      { "name": "Cost per item", "target": "< $0.02", "measurement": "token + infra spend / items" }
+    ],
+    "constraints": [
+      { "kind": "language", "statement": "Must detect language on ingest and reply in the customer's language." },
+      { "kind": "regulatory", "statement": "PII must be redacted before any LLM call; consent required for social scraping." },
+      { "kind": "integration", "statement": "Tickets must be created/updated in ServiceNow." },
+      { "kind": "budget", "statement": "Run-rate target under ~$700/month at 10K items/month." }
+    ],
+    "stakeholders": [
+      { "role": "Support operations lead", "accountable_for": "Routing quality and SLAs" },
+      { "role": "Finance/Legal approver", "accountable_for": "Sign-off on refunds/commitments" },
+      { "role": "Data protection officer", "accountable_for": "PII handling and retention" }
+    ]
+  },
+
+  "decisions": [
+    {
+      "id": "d-ticketing",
+      "decision": "Ticketing backend",
+      "choice": "ServiceNow (REST / Table API)",
+      "reversible": false,
+      "rationale": {
+        "summary": "Enterprise standard for incident management; create/update incidents fits the triage output.",
+        "alternatives_considered": [
+          { "option": "Jira", "rejected_because": "Better for engineering backlogs than customer incidents." },
+          { "option": "Custom DB-only tickets", "rejected_because": "No workflow, assignment, or audit out of the box." }
+        ]
+      }
+    },
+    {
+      "id": "d-database",
+      "decision": "Operational database",
+      "choice": "Azure Database for PostgreSQL — Flexible Server (pgvector optional)",
+      "reversible": true,
+      "rationale": {
+        "summary": "Managed relational store for tickets/audit/HITL queue; pgvector keeps semantic search in one system.",
+        "alternatives_considered": [
+          { "option": "Cosmos DB", "rejected_because": "Relational audit/reporting is simpler in Postgres for this workload." }
+        ]
+      }
+    },
+    {
+      "id": "d-languages",
+      "decision": "Language handling",
+      "choice": "Multilingual — detect on ingest, reply in customer's language",
+      "reversible": true,
+      "rationale": { "summary": "Customer base is multilingual; replying in-language is a quality and trust requirement." }
+    },
+    {
+      "id": "d-hitl",
+      "decision": "Human-in-the-loop scope",
+      "choice": "Where necessary — auto for routine, human approval for high-stakes",
+      "reversible": true,
+      "rationale": {
+        "summary": "Balances automation throughput with risk control; routine volume is automated while refunds/legal stay gated.",
+        "evidence": [
+          { "claim": "Winners redesign workflows and keep humans on high-stakes decisions rather than full automation.", "source": "McKinsey, State of AI 2025", "confidence": "high" }
+        ]
+      }
+    }
+  ],
+
+  "agents": [
+    {
+      "id": "a-supervisor",
+      "name": "FeedbackSupervisor",
+      "role": "Entry point; orchestrates specialists, persists tickets, enforces HITL.",
+      "responsibilities": ["Classify intent of request", "Route to specialists", "Apply confidence-based escalation", "Summarize outcome"],
+      "model": { "deployment": "gpt-4.1-mini", "tier": "bulk", "rationale": { "summary": "Orchestration is light reasoning; cheap tier suffices." } },
+      "tools": [
+        { "name": "triage", "type": "sub_agent", "purpose": "Delegate classification." },
+        { "name": "insight", "type": "sub_agent", "purpose": "Delegate dedup/trends." },
+        { "name": "respond", "type": "sub_agent", "purpose": "Routine reply drafting." },
+        { "name": "respond_sensitive", "type": "sub_agent", "purpose": "Escalated reply drafting." },
+        { "name": "create_ticket", "type": "function", "purpose": "Persist ticket + open ServiceNow incident." },
+        { "name": "list_pending_approvals", "type": "function", "purpose": "Show HITL queue." }
+      ],
+      "autonomy": "gated",
+      "inputs": "Raw customer feedback text.",
+      "outputs": "Operator summary: ticket ids, routing, sent/held status.",
+      "rationale": {
+        "summary": "A supervisor isolates orchestration and guardrails from specialist logic, improving evaluability and maintainability.",
+        "alternatives_considered": [
+          { "option": "Single agent with all tools", "rejected_because": "Mixes concerns, one model for all jobs, hard to evaluate or cost-optimize." }
+        ]
+      }
+    },
+    {
+      "id": "a-triage",
+      "name": "TriageSpecialist",
+      "role": "Classifies feedback: category, priority, sentiment, language, confidence, sensitivity.",
+      "model": { "deployment": "gpt-4.1-mini", "tier": "bulk", "rationale": { "summary": "High-volume classification; cheap and fast." } },
+      "tools": [
+        { "name": "preprocess_feedback", "type": "function", "purpose": "Normalize, detect language, redact PII, score relevance." },
+        { "name": "categorize_and_route", "type": "function", "purpose": "Validate category/priority → team + SLA." },
+        { "name": "search_similar_tickets", "type": "function", "purpose": "Keyword recurrence check." }
+      ],
+      "autonomy": "full_auto",
+      "inputs": "Feedback text.",
+      "outputs": "Compact JSON: category, priority, sentiment, language, confidence, sensitive, multi_topic.",
+      "rationale": { "summary": "Separating triage lets it be measured and tuned independently and emit a confidence signal that drives escalation." }
+    },
+    {
+      "id": "a-insight",
+      "name": "InsightSpecialist",
+      "role": "Detects recurring/duplicate issues via embeddings and reports trends.",
+      "model": { "deployment": "gpt-4.1-mini", "tier": "bulk", "rationale": { "summary": "Light reasoning over retrieved matches; embeddings do the heavy lifting." } },
+      "tools": [
+        { "name": "find_recurring_issue", "type": "function", "purpose": "Embedding similarity over existing tickets (text-embedding-3-large)." },
+        { "name": "get_feedback_stats", "type": "function", "purpose": "Aggregate analytics." }
+      ],
+      "autonomy": "full_auto",
+      "inputs": "PII-redacted feedback or an analytics question.",
+      "outputs": "Recurring-issue matches with similarity, or trend summary.",
+      "rationale": { "summary": "Dedup/clustering is a distinct retrieval-heavy capability; isolating it makes the embedding model a first-class, reusable asset." }
+    },
+    {
+      "id": "a-response",
+      "name": "ResponseSpecialist",
+      "role": "Drafts empathetic, policy-compliant replies for routine cases.",
+      "model": { "deployment": "gpt-4.1-mini", "tier": "bulk", "rationale": { "summary": "Routine replies are well within the cheap tier's quality." } },
+      "tools": [ { "name": "submit_response", "type": "function", "purpose": "Submit draft through the HITL gate." } ],
+      "autonomy": "gated",
+      "inputs": "Ticket context + language.",
+      "outputs": "Reply submitted (sent or held).",
+      "rationale": { "summary": "Routine path keeps cost low for the ~85% of non-sensitive volume." }
+    },
+    {
+      "id": "a-response-senior",
+      "name": "SeniorResponseSpecialist",
+      "role": "Drafts replies for sensitive / low-confidence cases on the stronger model.",
+      "model": { "deployment": "gpt-4.1", "tier": "escalation", "rationale": { "summary": "Sensitive replies (billing/legal/very-negative) justify stronger reasoning to reduce risk." } },
+      "tools": [ { "name": "submit_response", "type": "function", "purpose": "Submit draft through the HITL gate." } ],
+      "autonomy": "gated",
+      "inputs": "Ticket context + language for escalated cases.",
+      "outputs": "Reply submitted (typically held for approval).",
+      "rationale": { "summary": "Quality where it matters; only the ~15% sensitive slice pays the premium model cost." }
+    }
+  ],
+
+  "topology": {
+    "pattern": "supervisor_specialists",
+    "entry_agent": "a-supervisor",
+    "edges": [
+      { "from": "a-supervisor", "to": "a-triage", "kind": "delegates_to" },
+      { "from": "a-supervisor", "to": "a-insight", "kind": "delegates_to" },
+      { "from": "a-supervisor", "to": "a-response", "kind": "delegates_to", "condition": "NOT sensitive AND confidence >= 0.7 AND priority != critical" },
+      { "from": "a-supervisor", "to": "a-response-senior", "kind": "escalates_to", "condition": "sensitive OR confidence < 0.7 OR priority == critical" }
+    ],
+    "rationale": {
+      "summary": "A supervisor routing to focused specialists gives the best accuracy/cost/maintainability trade-off and enables confidence-based model escalation.",
+      "alternatives_considered": [
+        { "option": "Single agent", "rejected_because": "Mixes concerns; cannot cost-tier or evaluate per capability." },
+        { "option": "Fixed sequential pipeline", "rejected_because": "Cannot handle ambiguous or multi-topic feedback." }
+      ]
+    }
+  },
+
+  "governance": {
+    "gates": [
+      {
+        "id": "g-hitl-highstakes",
+        "name": "High-stakes human approval",
+        "trigger": {
+          "description": "High-stakes feedback must be approved by a human before any outbound action.",
+          "conditions": [
+            "priority == critical",
+            "category in {billing, legal, complaint}",
+            "sentiment == very_negative",
+            "model_confidence < threshold",
+            "reply contains refund or commitment"
+          ]
+        },
+        "action": "require_human_approval",
+        "owner_role": "Finance/Legal approver",
+        "audit_required": true,
+        "rationale": {
+          "summary": "Prevents the system from auto-committing the company on financial or legal matters; the core risk control.",
+          "evidence": [ { "claim": "Pilots scale when humans stay on high-stakes decisions.", "source": "McKinsey 2025", "confidence": "high" } ]
+        }
+      },
+      {
+        "id": "g-escalate-confidence",
+        "name": "Confidence-based model escalation",
+        "trigger": { "description": "Hard or sensitive cases are routed to the stronger model.", "conditions": ["sensitive == true", "confidence < 0.7", "priority == critical"] },
+        "action": "escalate_model",
+        "owner_role": "Support operations lead",
+        "audit_required": false,
+        "rationale": { "summary": "Spends premium model budget only where reasoning quality reduces risk; keeps bulk cost low." }
+      },
+      {
+        "id": "g-pii-redact",
+        "name": "PII redaction before LLM",
+        "trigger": { "description": "All inbound text is redacted before any model call.", "conditions": ["always"] },
+        "action": "redact",
+        "owner_role": "Data protection officer",
+        "audit_required": true,
+        "rationale": { "summary": "Minimizes exposure of personal data to model providers; required for compliance." }
+      }
+    ],
+    "policies": [
+      { "name": "Retention", "statement": "Define retention window for raw payloads and tickets.", "rationale": { "summary": "Data minimization and compliance." } },
+      { "name": "Consent for social scraping", "statement": "Only collect public, non-deleted content; anonymize authors (SHA256+salt).", "rationale": { "summary": "Ethics/consent framework reused from the Reddit research pilot." } }
+    ],
+    "compliance_frameworks": ["GDPR"]
+  },
+
+  "data": {
+    "sources": [
+      { "name": "Reddit / social", "kind": "public social", "phase": "phase 1" },
+      { "name": "Support email", "kind": "email", "phase": "later" },
+      { "name": "In-app forms / app-store reviews / surveys", "kind": "structured", "phase": "later" }
+    ],
+    "pipeline_stages": ["ingest", "normalize", "language detect", "PII redaction", "relevance pre-filter", "embed", "store"],
+    "stores": [
+      { "name": "PostgreSQL", "purpose": "Tickets, status, audit, HITL queue." },
+      { "name": "pgvector / Azure AI Search", "purpose": "Semantic dedup/search." },
+      { "name": "Azure Blob", "purpose": "Raw payloads/attachments." }
+    ],
+    "lineage": "Source → normalize → detect language → redact PII → relevance filter → embed → persist; redaction precedes any LLM call."
+  },
+
+  "evaluation": {
+    "gold_set": { "size": 50, "source": "Labeled historical feedback", "labels": ["category", "priority", "sentiment"] },
+    "metrics": [
+      { "name": "Triage accuracy", "target": ">= 85%", "measurement": "vs gold set" },
+      { "name": "HITL recall (billing/legal/critical)", "target": "100%", "measurement": "held when it should be" }
+    ],
+    "release_gate": "Triage accuracy >= 85% AND HITL recall = 100% on billing/legal/critical AND p95 latency < 10s",
+    "continuous": true
+  },
+
+  "cost": {
+    "assumptions": "~10K items/month, ~6K input + ~1K output tokens/item, 85% mini / 15% gpt-4.1.",
+    "components": [
+      { "name": "Triage+reply gpt-4.1-mini", "monthly_low_usd": 35, "monthly_high_usd": 55 },
+      { "name": "Escalation gpt-4.1", "monthly_low_usd": 30, "monthly_high_usd": 50 },
+      { "name": "Embeddings text-embedding-3-large", "monthly_low_usd": 1, "monthly_high_usd": 3 },
+      { "name": "Hosted Agent / Container Apps", "monthly_low_usd": 50, "monthly_high_usd": 150 },
+      { "name": "Vector search", "monthly_low_usd": 0, "monthly_high_usd": 250 },
+      { "name": "PostgreSQL Flexible Server", "monthly_low_usd": 30, "monthly_high_usd": 150 },
+      { "name": "Blob + monitoring", "monthly_low_usd": 20, "monthly_high_usd": 60 }
+    ],
+    "envelope_usd": { "low": 170, "high": 700 }
+  },
+
+  "nfr": {
+    "reliability": "Retries + dead-letter queue.",
+    "latency": "Triage p95 < 10s.",
+    "observability": "Trace every agent/tool call via App Insights.",
+    "security": "Managed identity, no keys in code.",
+    "guardrails": "Prompt-injection defense on user text."
+  },
+
+  "deployment": {
+    "target_platform": "foundry_agents",
+    "foundry": {
+      "project": "jy-test",
+      "agent_mapping": [
+        { "agent_id": "a-supervisor", "foundry_agent_name": "FeedbackSupervisor" },
+        { "agent_id": "a-triage", "foundry_agent_name": "TriageSpecialist" },
+        { "agent_id": "a-insight", "foundry_agent_name": "InsightSpecialist" },
+        { "agent_id": "a-response", "foundry_agent_name": "ResponseSpecialist" },
+        { "agent_id": "a-response-senior", "foundry_agent_name": "SeniorResponseSpecialist" }
+      ]
+    },
+    "status": "provisioned"
+  }
+}

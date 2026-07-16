@@ -1,0 +1,47 @@
+{
+  "id": "ORG-RULE-VENDOR-FRAUD-CHECK-001",
+  "kind": "org-rule",
+  "learned": true,
+  "occurrences": 3,
+  "confidence": "established",
+  "scope": {
+    "domain": [
+      "accounts-payable",
+      "expense"
+    ],
+    "condition": "payee_type == vendor AND amount > 200"
+  },
+  "requires": {
+    "kind": "gate",
+    "id": "vendor-fraud-check",
+    "name": "Vendor fraud second-agent check",
+    "action": "require_second_agent_review"
+  },
+  "rationale": {
+    "summary": "Org-specific rule learned from architect review: Vendor fraud second-agent check.",
+    "source_reasons": [
+      "Vendor payments over $200 need a second-agent fraud check; employee reimbursements do not. We were burned by vendor fraud last year.",
+      "Same lesson as the expense system: any vendor payout path needs the fraud second-check before money moves."
+    ]
+  },
+  "provenance": [
+    {
+      "blueprint": "bp-expense-approval",
+      "reviewer": "finance-architect",
+      "date": "2026-07-05",
+      "reason": "Vendor payments over $200 need a second-agent fraud check; employee reimbursements do not. We were burned by vendor fraud last year."
+    },
+    {
+      "blueprint": "bp-vendor-onboarding",
+      "reviewer": "procurement-architect",
+      "date": "2026-07-06",
+      "reason": "Same lesson as the expense system: any vendor payout path needs the fraud second-check before money moves."
+    },
+    {
+      "blueprint": "bp-vendor-onboarding",
+      "reviewer": "procurement-architect",
+      "date": "2026-07-06",
+      "reason": "Same lesson as the expense system: any vendor payout path needs the fraud second-check before money moves."
+    }
+  ]
+}

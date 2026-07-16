@@ -1,0 +1,541 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://blueprint.dev/schemas/blueprint.schema.json",
+  "title": "Agentic System Blueprint",
+  "description": "A domain-agnostic, rationale-bearing, governance-first design artifact that turns a business intent into a Foundry-deployable agentic-system design. This is the artifact the 'Intent → System' product emits. It answers 'what should exist, and why' — not 'how to build' (Toolkit) or 'how to run' (Foundry). Every structural primitive (decision, agent, gate) carries a rationale so the design is defensible to governance, audit, and stakeholder sign-off.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["meta", "intent", "decisions", "agents", "topology", "governance", "evaluation"],
+  "properties": {
+    "meta": { "$ref": "#/$defs/meta" },
+    "intent": { "$ref": "#/$defs/intent" },
+    "decisions": {
+      "type": "array",
+      "description": "The locked design decisions, each with a rationale and the alternatives rejected. This is the audit spine of the blueprint.",
+      "items": { "$ref": "#/$defs/decision" },
+      "minItems": 1
+    },
+    "agents": {
+      "type": "array",
+      "description": "The agents that should exist, with the rationale for why each exists and why it is separated (decomposition justification).",
+      "items": { "$ref": "#/$defs/agent" },
+      "minItems": 1
+    },
+    "topology": { "$ref": "#/$defs/topology" },
+    "governance": { "$ref": "#/$defs/governance" },
+    "data": { "$ref": "#/$defs/data" },
+    "evaluation": { "$ref": "#/$defs/evaluation" },
+    "cost": { "$ref": "#/$defs/cost" },
+    "nfr": { "$ref": "#/$defs/nfr" },
+    "security": { "$ref": "#/$defs/security" },
+    "risks": {
+      "type": "array",
+      "description": "The risk register: failure modes and their mitigations. A review board will not sign off without one.",
+      "items": { "$ref": "#/$defs/risk" }
+    },
+    "delivery": { "$ref": "#/$defs/delivery" },
+    "deployment": { "$ref": "#/$defs/deployment" }
+  },
+
+  "$defs": {
+    "rationale": {
+      "type": "object",
+      "description": "A reusable rationale object. The product's defensibility lives here: WHY a choice was made, what was rejected, and what evidence supports it. Required on every load-bearing primitive.",
+      "additionalProperties": false,
+      "required": ["summary"],
+      "properties": {
+        "summary": {
+          "type": "string",
+          "description": "One or two sentences justifying the choice in business and technical terms."
+        },
+        "alternatives_considered": {
+          "type": "array",
+          "description": "Options that were evaluated and rejected, with the reason. Absence of alternatives is itself a governance smell.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["option", "rejected_because"],
+            "properties": {
+              "option": { "type": "string" },
+              "rejected_because": { "type": "string" }
+            }
+          }
+        },
+        "evidence": {
+          "type": "array",
+          "description": "Citations, benchmarks, internal data, or reference patterns supporting the choice.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["claim"],
+            "properties": {
+              "claim": { "type": "string" },
+              "source": { "type": "string" },
+              "confidence": { "type": "string", "enum": ["low", "medium", "high"] }
+            }
+          }
+        }
+      }
+    },
+
+    "meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "version", "status"],
+      "properties": {
+        "id": { "type": "string", "description": "Stable blueprint identifier (e.g. bp-customer-feedback)." },
+        "title": { "type": "string" },
+        "version": { "type": "string", "description": "Semantic version of this blueprint revision." },
+        "status": {
+          "type": "string",
+          "description": "Lifecycle state. Governance sign-off happens between 'in_review' and 'approved' — BEFORE 'deployed'.",
+          "enum": ["draft", "in_review", "approved", "deployed", "retired"]
+        },
+        "created_at": { "type": "string", "format": "date-time" },
+        "updated_at": { "type": "string", "format": "date-time" },
+        "authors": { "type": "array", "items": { "type": "string" } },
+        "provenance": {
+          "type": "object",
+          "description": "How this blueprint was produced — the 'interview → curated patterns → blueprint' lineage.",
+          "additionalProperties": false,
+          "properties": {
+            "generated_by": { "type": "string", "description": "e.g. blueprint v0.1, or 'human+AI session'." },
+            "reference_patterns": {
+              "type": "array",
+              "description": "The curated reference pattern(s) this design was derived from.",
+              "items": { "type": "string" }
+            },
+            "interview_summary": { "type": "string", "description": "Short trace of the intent-elicitation that produced this design." }
+          }
+        }
+      }
+    },
+
+    "intent": {
+      "type": "object",
+      "description": "The business intent the system serves. Captured up front so the design is anchored to value, not technology — directly attacking the '95% of pilots show no ROI' failure mode.",
+      "additionalProperties": false,
+      "required": ["business_objective", "success_metrics"],
+      "properties": {
+        "business_objective": {
+          "type": "string",
+          "description": "Plain-language statement of the outcome the business wants."
+        },
+        "actors": {
+          "type": "array",
+          "description": "Who interacts with or is affected by the system (end users, operators, approvers).",
+          "items": { "type": "string" }
+        },
+        "success_metrics": {
+          "type": "array",
+          "description": "Measurable outcomes that define success and tie the system to ROI. Forces value framing before architecture.",
+          "items": { "$ref": "#/$defs/metric" },
+          "minItems": 1
+        },
+        "constraints": {
+          "type": "array",
+          "description": "Hard constraints: regulatory, data residency, budget cap, latency, languages, existing systems.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "statement"],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["regulatory", "data_residency", "budget", "model_availability", "latency", "language", "integration", "security", "other"]
+              },
+              "statement": { "type": "string" }
+            }
+          }
+        },
+        "stakeholders": {
+          "type": "array",
+          "description": "Named roles accountable for governance, audit, and sign-off (the H1 buyer).",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["role"],
+            "properties": {
+              "role": { "type": "string" },
+              "accountable_for": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+
+    "metric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "target"],
+      "properties": {
+        "name": { "type": "string" },
+        "target": { "type": "string", "description": "The threshold or goal, e.g. '>= 85% triage accuracy' or 'p95 < 10s'." },
+        "measurement": { "type": "string", "description": "How it is measured." },
+        "baseline": { "type": "string", "description": "Current value before the system, if known." }
+      }
+    },
+
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "decision", "choice", "rationale"],
+      "properties": {
+        "id": { "type": "string" },
+        "decision": { "type": "string", "description": "The question being decided, e.g. 'Ticketing backend'." },
+        "choice": { "type": "string", "description": "The locked answer, e.g. 'ServiceNow Table API'." },
+        "rationale": { "$ref": "#/$defs/rationale" },
+        "reversible": { "type": "boolean", "description": "Whether this is a one-way or two-way door (Bezos sense). Helps governance prioritize scrutiny." }
+      }
+    },
+
+    "agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "role", "rationale"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string", "description": "Deployable agent name (maps to a Foundry agent)." },
+        "role": { "type": "string", "description": "One-line role, e.g. 'Classifies feedback'." },
+        "responsibilities": { "type": "array", "items": { "type": "string" } },
+        "model": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["deployment", "tier"],
+          "properties": {
+            "deployment": { "type": "string", "description": "Model deployment name, e.g. gpt-4.1-mini." },
+            "tier": {
+              "type": "string",
+              "description": "Cost/capability tier the model serves in the routing strategy.",
+              "enum": ["bulk", "escalation", "embedding", "guardrail", "single"]
+            },
+            "rationale": { "$ref": "#/$defs/rationale" }
+          }
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "type", "purpose"],
+            "properties": {
+              "name": { "type": "string" },
+              "type": {
+                "type": "string",
+                "enum": ["function", "mcp", "openapi", "knowledge", "code_interpreter", "sub_agent", "builtin"]
+              },
+              "purpose": { "type": "string" }
+            }
+          }
+        },
+        "autonomy": {
+          "type": "string",
+          "description": "How much the agent may act without a human. Drives where governance gates attach.",
+          "enum": ["full_auto", "gated", "suggest_only"]
+        },
+        "inputs": { "type": "string", "description": "Contract: what the agent consumes." },
+        "outputs": { "type": "string", "description": "Contract: what the agent produces." },
+        "rationale": { "$ref": "#/$defs/rationale" }
+      }
+    },
+
+    "topology": {
+      "type": "object",
+      "description": "How the agents are orchestrated — the decomposition shape and why it was chosen over alternatives.",
+      "additionalProperties": false,
+      "required": ["pattern", "entry_agent", "rationale"],
+      "properties": {
+        "pattern": {
+          "type": "string",
+          "enum": ["single_agent", "supervisor_specialists", "sequential_pipeline", "group_chat", "handoff", "hierarchical", "custom"]
+        },
+        "entry_agent": { "type": "string", "description": "id of the agent that receives the initial request." },
+        "edges": {
+          "type": "array",
+          "description": "Directed relationships between agents (delegation, handoff, fan-out).",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "to"],
+            "properties": {
+              "from": { "type": "string" },
+              "to": { "type": "string" },
+              "kind": { "type": "string", "enum": ["delegates_to", "hands_off_to", "fans_out_to", "escalates_to"] },
+              "condition": { "type": "string", "description": "When this edge is taken, e.g. 'sensitive OR confidence < 0.7'." }
+            }
+          }
+        },
+        "rationale": { "$ref": "#/$defs/rationale" }
+      }
+    },
+
+    "governance": {
+      "type": "object",
+      "description": "THE differentiating layer. First-class governance gates, data policies, and compliance mapping that let a regulated architect secure sign-off — the 'last mile' competitors ignore.",
+      "additionalProperties": false,
+      "required": ["gates"],
+      "properties": {
+        "gates": {
+          "type": "array",
+          "description": "Control points where the system pauses, blocks, escalates, or redacts. Each names its trigger, action, owner, and rationale.",
+          "items": { "$ref": "#/$defs/gate" },
+          "minItems": 1
+        },
+        "policies": {
+          "type": "array",
+          "description": "Standing data/operational policies (PII redaction, retention, residency, consent).",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "statement"],
+            "properties": {
+              "name": { "type": "string" },
+              "statement": { "type": "string" },
+              "rationale": { "$ref": "#/$defs/rationale" }
+            }
+          }
+        },
+        "compliance_frameworks": {
+          "type": "array",
+          "description": "Frameworks the design must satisfy (e.g. GDPR, SOC2, HIPAA, EU AI Act).",
+          "items": { "type": "string" }
+        }
+      }
+    },
+
+    "gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "trigger", "action", "rationale"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "trigger": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["description"],
+          "properties": {
+            "description": { "type": "string" },
+            "conditions": {
+              "type": "array",
+              "description": "Machine-checkable conditions, e.g. 'category in {billing, legal}'.",
+              "items": { "type": "string" }
+            }
+          }
+        },
+        "action": {
+          "type": "string",
+          "description": "What happens when the gate fires.",
+          "enum": ["require_human_approval", "block", "escalate_model", "redact", "log_only", "route_to_role"]
+        },
+        "owner_role": { "type": "string", "description": "Who is accountable when this gate fires." },
+        "audit_required": { "type": "boolean", "description": "Whether firings must be recorded for audit." },
+        "rationale": { "$ref": "#/$defs/rationale" }
+      }
+    },
+
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string" },
+              "kind": { "type": "string" },
+              "phase": { "type": "string", "description": "When it comes online (e.g. 'phase 1')." }
+            }
+          }
+        },
+        "pipeline_stages": { "type": "array", "items": { "type": "string" } },
+        "stores": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "purpose"],
+            "properties": {
+              "name": { "type": "string" },
+              "purpose": { "type": "string" }
+            }
+          }
+        },
+        "lineage": { "type": "string", "description": "How data flows and is transformed end to end." }
+      }
+    },
+
+    "evaluation": {
+      "type": "object",
+      "description": "The evaluation contract that turns a demo into a validated, signable POC.",
+      "additionalProperties": false,
+      "required": ["release_gate"],
+      "properties": {
+        "gold_set": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "size": { "type": "integer" },
+            "source": { "type": "string" },
+            "labels": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "metrics": { "type": "array", "items": { "$ref": "#/$defs/metric" } },
+        "release_gate": {
+          "type": "string",
+          "description": "The explicit bar that must be met to ship/sign off, e.g. 'triage accuracy >= 85% AND HITL recall = 100% on billing/legal'."
+        },
+        "continuous": { "type": "boolean", "description": "Whether ongoing monitoring/evals are part of the design." }
+      }
+    },
+
+    "cost": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "assumptions": { "type": "string" },
+        "components": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string" },
+              "monthly_low_usd": { "type": "number" },
+              "monthly_high_usd": { "type": "number" },
+              "note": { "type": "string" }
+            }
+          }
+        },
+        "envelope_usd": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "low": { "type": "number" },
+            "high": { "type": "number" }
+          }
+        }
+      }
+    },
+
+    "nfr": {
+      "type": "object",
+      "description": "Non-functional requirements. For realtime/voice systems, latency_budget and concurrency are load-bearing, not optional.",
+      "additionalProperties": false,
+      "properties": {
+        "reliability": { "type": "string" },
+        "latency": { "type": "string" },
+        "availability_slo": { "type": "string", "description": "e.g. '99.9% monthly'." },
+        "concurrency": { "type": "string", "description": "Peak concurrent sessions/calls the system must sustain (drives compute sizing, not monthly volume)." },
+        "throughput": { "type": "string" },
+        "latency_budget": {
+          "type": "array",
+          "description": "End-to-end latency broken down by stage; the sum must meet the latency target. Essential for voice.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["stage"],
+            "properties": {
+              "stage": { "type": "string", "description": "e.g. 'STT', 'LLM first token', 'TTS', 'network'." },
+              "budget_ms": { "type": "number" },
+              "note": { "type": "string" }
+            }
+          }
+        },
+        "observability": { "type": "string" },
+        "slos": { "type": "array", "items": { "type": "string" }, "description": "Operational SLOs to alert on, e.g. 'handoff rate < 30%', 'p95 turn latency < 1.5s'." },
+        "security": { "type": "string" },
+        "guardrails": { "type": "string" }
+      }
+    },
+
+    "security": {
+      "type": "object",
+      "description": "Security and compliance posture. Load-bearing whenever the system touches PII, takes account actions, or records people.",
+      "additionalProperties": false,
+      "properties": {
+        "authentication": { "type": "string", "description": "How the caller/user identity is verified before any account read or action (e.g. account PIN, OTP, knowledge-based auth)." },
+        "authorization": { "type": "string", "description": "What the agent is allowed to do on the authenticated user's behalf, and the scope limit." },
+        "consent": { "type": "string", "description": "Consent captured before recording/processing (e.g. call-recording two-party consent)." },
+        "data_retention": { "type": "string", "description": "Retention window for recordings, transcripts, and records." },
+        "data_residency": { "type": "string", "description": "Region/residency constraints for the data." },
+        "pii_handling": { "type": "string", "description": "How PII is redacted/minimized before it reaches the model or logs." },
+        "encryption": { "type": "string", "description": "At-rest and in-transit encryption approach." }
+      }
+    },
+
+    "risk": {
+      "type": "object",
+      "description": "One entry in the risk register.",
+      "additionalProperties": false,
+      "required": ["risk", "mitigation"],
+      "properties": {
+        "id": { "type": "string" },
+        "risk": { "type": "string", "description": "The failure mode, e.g. 'Agent hallucinates a policy on a live call'." },
+        "category": { "type": "string", "enum": ["technical", "security", "compliance", "operational", "business", "other"] },
+        "severity": { "type": "string", "enum": ["low", "medium", "high", "critical"] },
+        "likelihood": { "type": "string", "enum": ["low", "medium", "high"] },
+        "mitigation": { "type": "string", "description": "The design/operational control that reduces it." },
+        "owner_role": { "type": "string" }
+      }
+    },
+
+    "delivery": {
+      "type": "object",
+      "description": "How the system is rolled out — the phased plan a review board expects before approving a build.",
+      "additionalProperties": false,
+      "properties": {
+        "phases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string", "description": "e.g. 'Pilot', 'Shadow mode', 'Limited prod', 'Full rollout'." },
+              "goal": { "type": "string" },
+              "exit_criteria": { "type": "string", "description": "What must be true to advance to the next phase." }
+            }
+          }
+        },
+        "team": { "type": "string", "description": "Roles/skills needed to build and run it." },
+        "estimate": { "type": "string", "description": "Rough build effort/timeline." }
+      }
+    },
+
+    "deployment": {
+      "type": "object",
+      "description": "How the blueprint maps to a concrete runtime. Deployment is the closing flourish, not the value — it follows governance approval.",
+      "additionalProperties": false,
+      "properties": {
+        "target_platform": { "type": "string", "enum": ["foundry_hosted_agent", "foundry_agents", "container_apps", "local", "other"] },
+        "foundry": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "project": { "type": "string" },
+            "agent_mapping": {
+              "type": "array",
+              "description": "Blueprint agent id → provisioned Foundry agent.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["agent_id"],
+                "properties": {
+                  "agent_id": { "type": "string" },
+                  "foundry_agent_name": { "type": "string" },
+                  "foundry_agent_id": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "status": { "type": "string", "enum": ["not_deployed", "provisioned", "live"] }
+      }
+    }
+  }
+}

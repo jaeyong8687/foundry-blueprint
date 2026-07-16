@@ -1,0 +1,105 @@
+"""Interview question bank — the guess-and-react UX from reference/interview.md, as data.
+
+Each axis maps to a plain-language question and human-readable choices (recommended/most-likely
+first). The web UI shows one at a time; the user picks a choice or types their own (freeform maps
+back to the axis via `custom`). This is the deterministic, no-LLM slice of the interview: the axes
+ARE the questions. A real deployment would layer LLM reverse-questioning on top.
+"""
+
+# order matters: design-critical axes first so the shape is decided early
+QUESTIONS = [
+    {
+        "axis": "autonomy_level",
+        "q": "How far should the system act on its own?",
+        "choices": [
+            {"value": "supervised", "label": "Handle routine cases itself, escalate risky ones to a human"},
+            {"value": "assistive", "label": "Only propose; a human decides and acts"},
+            {"value": "autonomous", "label": "Act end-to-end on its own, minimal human involvement"},
+        ],
+    },
+    {
+        "axis": "decision_stakes",
+        "q": "What's the cost of a wrong decision?",
+        "choices": [
+            {"value": "high", "label": "High — money, legal, or safety exposure"},
+            {"value": "low", "label": "Low — easily corrected, no major fallout"},
+        ],
+    },
+    {
+        "axis": "action_reversibility",
+        "q": "If it acts wrongly, can you cheaply undo it?",
+        "choices": [
+            {"value": "reversible", "label": "Yes — actions can be rolled back"},
+            {"value": "irreversible", "label": "No — some actions commit money or can't be undone"},
+        ],
+    },
+    {
+        "axis": "regulatory_regime",
+        "q": "Is this work subject to regulation?",
+        "choices": [
+            {"value": "internal_policy", "label": "Internal policy only"},
+            {"value": "none", "label": "No particular rules"},
+            {"value": "regulated", "label": "Yes — outside regulators (finance, health, etc.)"},
+        ],
+    },
+    {
+        "axis": "data_sensitivity",
+        "q": "How sensitive is the data it touches?",
+        "choices": [
+            {"value": "pii", "label": "Personal data (names, contacts, orders)"},
+            {"value": "internal", "label": "Internal business data, no personal info"},
+            {"value": "public", "label": "Public / non-sensitive"},
+            {"value": "regulated_special", "label": "Health or financial (special-category)"},
+        ],
+    },
+    {
+        "axis": "topic_breadth",
+        "q": "Does one item usually cover one thing, or several at once?",
+        "choices": [
+            {"value": "multi", "label": "Several types can come up in one item"},
+            {"value": "single", "label": "Mostly one type / one topic"},
+        ],
+    },
+    {
+        "axis": "volume",
+        "q": "How much traffic will it handle?",
+        "choices": [
+            {"value": "medium", "label": "Medium — hundreds to a few thousand / month"},
+            {"value": "high", "label": "High — tens of thousands+ / month"},
+            {"value": "low", "label": "Low — a handful / month"},
+        ],
+    },
+    {
+        "axis": "latency_sla",
+        "q": "How fast must it respond?",
+        "choices": [
+            {"value": "interactive", "label": "Interactive — someone is waiting (seconds)"},
+            {"value": "realtime", "label": "Realtime — live voice/stream, sub-second"},
+            {"value": "batch", "label": "Batch — overnight is fine"},
+        ],
+    },
+    {
+        "axis": "input_shape",
+        "q": "What comes in?",
+        "choices": [
+            {"value": "text", "label": "Free text (messages, tickets)"},
+            {"value": "structured", "label": "Structured records / forms"},
+            {"value": "document", "label": "Documents (PDFs, images, receipts)"},
+            {"value": "multimodal", "label": "Mixed — voice, images, and text"},
+        ],
+    },
+    {
+        "axis": "system_of_record",
+        "q": "Where does the result have to land?",
+        "choices": [
+            {"value": "crm", "label": "A CRM"},
+            {"value": "ticketing", "label": "A ticketing system"},
+            {"value": "erp", "label": "An ERP / finance system"},
+            {"value": "custom", "label": "A custom / internal system"},
+            {"value": "none", "label": "Nowhere in particular"},
+        ],
+    },
+]
+
+AXES = [q["axis"] for q in QUESTIONS]
+BY_AXIS = {q["axis"]: q for q in QUESTIONS}

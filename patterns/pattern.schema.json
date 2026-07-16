@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://blueprint.dev/pattern.schema.json",
+  "title": "Agentic-System Reference Pattern",
+  "description": "A reusable, opinionated, rationale-bearing design fragment the interview maps an intent onto. Real-world diversity is absorbed by COMPOSITION + a small set of intent axes (axes.json) — not by parameter sprawl. 'blueprint_fragment' is a partial blueprint sub-tree the generator deep-merges; its top-level keys MUST be blueprint sections. Rationale (incl. rejected alternatives) is mandatory — absence of alternatives is a governance smell.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "category", "summary", "applicability", "rationale", "blueprint_fragment"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*(-[A-Z0-9]+)+$" },
+    "name": { "type": "string", "minLength": 1 },
+    "category": { "enum": ["topology", "gate", "model-strategy", "ingestion", "integration", "evaluation"] },
+    "summary": { "type": "string", "minLength": 1 },
+    "applicability": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "When this pattern matches. A pattern is applicable if every all_of condition holds AND at least one any_of condition holds. Within a condition, the intent's axis value must be in the listed set.",
+      "properties": {
+        "all_of": { "type": "array", "items": { "$ref": "#/$defs/axisCondition" }, "minItems": 1 },
+        "any_of": { "type": "array", "items": { "$ref": "#/$defs/axisCondition" }, "minItems": 1 },
+        "domains": { "type": "array", "items": { "type": "string" }, "description": "Illustrative domains; NOT used for matching." },
+        "signals": { "type": "array", "items": { "type": "string" }, "description": "Natural-language cues an interview listens for." }
+      },
+      "anyOf": [{ "required": ["all_of"] }, { "required": ["any_of"] }]
+    },
+    "parameters": { "type": "array", "items": { "$ref": "#/$defs/parameter" }, "description": "The FEW load-bearing knobs only. Each carries a default and a rationale." },
+    "composes_with": { "type": "array", "items": { "type": "string" } },
+    "conflicts_with": { "type": "array", "items": { "type": "string" } },
+    "anti_patterns": { "type": "array", "items": { "type": "string" } },
+    "rationale": { "$ref": "#/$defs/rationale" },
+    "blueprint_fragment": { "type": "object", "minProperties": 1, "description": "Partial blueprint sub-tree; top-level keys must be blueprint sections (topology, governance, decisions, agents, ...)." }
+  },
+  "$defs": {
+    "axisCondition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["axis", "in"],
+      "properties": {
+        "axis": {
+          "enum": ["regulatory_regime", "data_sensitivity", "action_reversibility", "decision_stakes", "autonomy_level", "volume", "latency_sla", "input_shape", "topic_breadth", "system_of_record"]
+        },
+        "in": { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+      }
+    },
+    "parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type", "default", "rationale"],
+      "properties": {
+        "name": { "type": "string" },
+        "type": { "enum": ["boolean", "number", "string", "string[]"] },
+        "default": {},
+        "allowed": { "type": "array" },
+        "rationale": { "type": "string" }
+      }
+    },
+    "rationale": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["summary", "alternatives_considered"],
+      "description": "Same shape as blueprint rationale, but alternatives_considered is REQUIRED here: every curated pattern must record the options it beat.",
+      "properties": {
+        "summary": { "type": "string" },
+        "alternatives_considered": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["option", "rejected_because"],
+            "properties": {
+              "option": { "type": "string" },
+              "rejected_because": { "type": "string" }
+            }
+          }
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["claim"],
+            "properties": {
+              "claim": { "type": "string" },
+              "source": { "type": "string" },
+              "confidence": { "enum": ["low", "medium", "high"] }
+            }
+          }
+        }
+      }
+    }
+  }
+}

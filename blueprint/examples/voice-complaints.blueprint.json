@@ -1,0 +1,610 @@
+{
+  "meta": {
+    "id": "bp-voice-complaints",
+    "title": "Customer Complaint Voice Agent \u2014 Agentic System",
+    "version": "1.0.0",
+    "status": "approved",
+    "created_at": "2026-07-08T00:00:00Z",
+    "updated_at": "2026-07-09T00:00:00Z",
+    "authors": [
+      "jaeyonglee@microsoft.com"
+    ],
+    "provenance": {
+      "generated_by": "blueprint skill (interview -> match -> generate)",
+      "reference_patterns": [
+        "TOPO-SUPERVISOR-SPECIALIST-001",
+        "MODEL-COST-TIER-ESCALATION-001",
+        "GATE-HITL-HIGHSTAKES-001"
+      ],
+      "interview_summary": "Realtime PSTN voice complaint agent; mostly autonomous with confidence-based retry->human handoff; reversible light actions; general PII/internal policy; multi-type complaints (multi-topic) in one call; account/CRM lookup + knowledge search (RAG); medium volume; results to CRM. FLAGGED gaps (no curated pattern): realtime voice/telephony stack (invocations_ws, STT/TTS, barge-in), knowledge retrieval (RAG)."
+    }
+  },
+  "intent": {
+    "business_objective": "Handle inbound customer complaint calls with a realtime voice agent that resolves routine issues on its own, looks up the customer's account and relevant policies, takes light reversible actions, and hands off to a human agent when it is unsure or the case needs one \u2014 reducing wait times and human call load.",
+    "actors": [
+      "Customers (callers)",
+      "Human support agents",
+      "Support operations lead"
+    ],
+    "success_metrics": [
+      {
+        "name": "Self-resolution rate",
+        "target": "45% \u2192 65% in 6 months",
+        "measurement": "calls resolved without human handoff",
+        "baseline": "45% (current IVR + agent deflection)"
+      },
+      {
+        "name": "Handoff appropriateness",
+        "target": ">= 90%",
+        "measurement": "handoffs a human agrees needed a human",
+        "baseline": "n/a"
+      },
+      {
+        "name": "p95 turn latency",
+        "target": "< 1.5s",
+        "measurement": "caller-perceived response latency",
+        "baseline": "n/a"
+      },
+      {
+        "name": "Customer satisfaction (CSAT)",
+        "target": ">= 4.0 / 5",
+        "measurement": "post-call survey",
+        "baseline": "3.6 / 5 today"
+      },
+      {
+        "name": "Cost per resolved call",
+        "target": "< $0.50",
+        "measurement": "total run cost / self-resolved calls",
+        "baseline": "~$6 fully-loaded human call"
+      }
+    ],
+    "constraints": [
+      {
+        "kind": "integration",
+        "statement": "Inbound over PSTN / call center telephony; needs STT/TTS and barge-in (realtime voice stack)."
+      },
+      {
+        "kind": "integration",
+        "statement": "Must look up customer accounts/orders (CRM) and search a knowledge base (RAG)."
+      },
+      {
+        "kind": "integration",
+        "statement": "Call outcomes must be written to the CRM."
+      },
+      {
+        "kind": "latency",
+        "statement": "Realtime: low-latency turn-taking is required for natural voice conversation."
+      },
+      {
+        "kind": "security",
+        "statement": "General PII handled under internal policy; the agent only takes reversible light actions autonomously."
+      }
+    ],
+    "stakeholders": [
+      {
+        "role": "Support operations lead",
+        "accountable_for": "Resolution quality, handoff thresholds, SLAs"
+      },
+      {
+        "role": "Human support agent",
+        "accountable_for": "Cases handed off by the agent"
+      },
+      {
+        "role": "Data protection officer",
+        "accountable_for": "PII handling in call recordings/transcripts"
+      }
+    ]
+  },
+  "decisions": [
+    {
+      "id": "d-build-vs-buy",
+      "decision": "Build on Foundry vs buy an off-the-shelf voice product",
+      "choice": "Build on Microsoft Foundry (Agent Framework) rather than adopt a packaged CCaaS voice bot.",
+      "reversible": false,
+      "rationale": {
+        "summary": "The complaint flow needs deep, governed integration with our own CRM/knowledge base and per-node rationale/auditability that packaged bots don't expose; building on Foundry keeps the design under our governance and reuses our model estate.",
+        "alternatives_considered": [
+          {
+            "option": "CCaaS with built-in NLU (e.g. Amazon Connect + Lex, Genesys)",
+            "rejected_because": "Faster to start but weaker control over routing logic, model choice, auditability, and CRM/KB integration; harder to enforce our governance gates."
+          },
+          {
+            "option": "Off-the-shelf voicebot SaaS",
+            "rejected_because": "Black-box decisioning conflicts with the audit/governance requirement and locks data handling to the vendor."
+          }
+        ]
+      }
+    },
+    {
+      "id": "model-cost-tiering",
+      "decision": "Model routing strategy",
+      "choice": "Cost-tiered: a fast model for routing/routine turns, a stronger model for complex or low-confidence turns.",
+      "reversible": true,
+      "rationale": {
+        "summary": "Most complaint turns are routine; a minority are complex. Tiering keeps latency and cost low on the bulk while reserving quality for hard turns.",
+        "alternatives_considered": [
+          {
+            "option": "single strong model for every turn",
+            "rejected_because": "Higher latency and cost on the routine majority; latency matters in realtime voice."
+          },
+          {
+            "option": "single cheap model",
+            "rejected_because": "Fails complex or ambiguous complaints where reasoning changes the outcome."
+          }
+        ]
+      }
+    },
+    {
+      "id": "d-voice-stack",
+      "decision": "Realtime voice / telephony stack (UNCURATED \u2014 flagged)",
+      "choice": "PSTN/telephony ingress with STT + TTS, barge-in, and a realtime duplex protocol (e.g. Foundry invocations_ws).",
+      "reversible": true,
+      "rationale": {
+        "summary": "GOVERNANCE SMELL: no curated pattern covers realtime voice; this is domain-critical and the architect must scrutinize the stack choice.",
+        "alternatives_considered": [
+          {
+            "option": "Realtime duplex (invocations_ws) + streaming STT/TTS",
+            "rejected_because": "Chosen as primary for low-latency voice; listed for the architect to confirm."
+          },
+          {
+            "option": "Turn-based request/response over the responses protocol",
+            "rejected_because": "Simpler but adds latency and loses barge-in; poor fit for natural voice."
+          }
+        ]
+      }
+    },
+    {
+      "id": "d-knowledge-retrieval",
+      "decision": "Knowledge retrieval (UNCURATED \u2014 flagged)",
+      "choice": "Retrieve policy/product answers from a knowledge base (RAG) during the call.",
+      "reversible": true,
+      "rationale": {
+        "summary": "GOVERNANCE SMELL: no curated pattern covers retrieval; needed so answers are grounded in current policy rather than the model's memory.",
+        "alternatives_considered": [
+          {
+            "option": "RAG over a maintained KB / Azure AI Search",
+            "rejected_because": "Chosen as primary; needs a maintained, current knowledge base."
+          },
+          {
+            "option": "Bake answers into the prompt",
+            "rejected_because": "Goes stale and doesn't scale across products/policies."
+          }
+        ]
+      }
+    },
+    {
+      "id": "d-handoff-scope",
+      "decision": "Autonomy & human-handoff scope",
+      "choice": "Autonomous for routine, reversible actions; retry/clarify on low confidence, then hand off to a human agent mid-call if still unresolved.",
+      "reversible": true,
+      "rationale": {
+        "summary": "Maximizes self-resolution while protecting the customer experience: the agent never gets stuck, and a human takes over when needed.",
+        "alternatives_considered": [
+          {
+            "option": "Fully autonomous with no handoff",
+            "rejected_because": "A stuck or wrong agent on a live call harms the customer and the brand."
+          },
+          {
+            "option": "Human-in-the-loop on every call",
+            "rejected_because": "Defeats the purpose of reducing human call load for routine issues."
+          }
+        ]
+      }
+    }
+  ],
+  "agents": [
+    {
+      "id": "a-supervisor",
+      "name": "VoiceComplaintSupervisor",
+      "role": "Realtime call orchestrator; manages the voice session, classifies and routes each complaint, enforces the confidence-based human handoff, and logs to CRM.",
+      "model": {
+        "deployment": "gpt-4.1-mini",
+        "tier": "bulk",
+        "rationale": {
+          "summary": "Routing/turn-taking is light, latency-sensitive reasoning; the fast tier fits realtime voice."
+        }
+      },
+      "autonomy": "gated",
+      "inputs": "Live caller audio (STT) + call context.",
+      "outputs": "Spoken responses (TTS), actions taken, and a CRM call record; hands off to a human when confidence is low.",
+      "rationale": {
+        "summary": "A supervisor owns the realtime session and the handoff guardrail in one accountable place, and routes multi-type complaints to focused specialists.",
+        "alternatives_considered": [
+          {
+            "option": "Single agent doing routing + all complaint types + tools",
+            "rejected_because": "Mixes concerns; harder to evaluate per complaint type and to keep routing latency low."
+          }
+        ]
+      }
+    },
+    {
+      "id": "a-account",
+      "name": "AccountSpecialist",
+      "role": "Handles account/order complaints: looks up the customer in CRM, checks order/delivery status, and takes light reversible actions (e.g. update delivery address, reschedule).",
+      "model": {
+        "deployment": "gpt-4.1-mini",
+        "tier": "bulk",
+        "rationale": {
+          "summary": "Structured lookups and light actions; fast tier suffices."
+        }
+      },
+      "autonomy": "full_auto",
+      "inputs": "Complaint intent + customer identity.",
+      "outputs": "Account facts and any reversible action taken.",
+      "rationale": {
+        "summary": "Isolating account/CRM actions keeps side-effecting tools in one auditable place, separate from advice."
+      }
+    },
+    {
+      "id": "a-knowledge",
+      "name": "KnowledgeSpecialist",
+      "role": "Answers policy/product/how-to complaints by retrieving from the knowledge base (RAG).",
+      "model": {
+        "deployment": "gpt-4.1-mini",
+        "tier": "bulk",
+        "rationale": {
+          "summary": "Grounded answering over retrieved passages; fast tier fits."
+        }
+      },
+      "autonomy": "full_auto",
+      "inputs": "Complaint question.",
+      "outputs": "Grounded answer with source references.",
+      "rationale": {
+        "summary": "UNCURATED capability (flagged): retrieval has no curated pattern; isolating it makes the knowledge base a first-class, maintainable asset."
+      }
+    },
+    {
+      "id": "a-senior",
+      "name": "SeniorComplaintHandler",
+      "role": "Handles complex, sensitive, or low-confidence complaints on the stronger model; resolves if possible or prepares a clean human handoff.",
+      "model": {
+        "deployment": "gpt-4.1-mini",
+        "tier": "escalation",
+        "rationale": {
+          "summary": "PILOT: runs on gpt-4.1-mini due to gpt-4.1 quota in this environment; revisit the escalation tier (gpt-4.1) before full rollout."
+        }
+      },
+      "autonomy": "gated",
+      "inputs": "Complaints flagged complex / sensitive / low-confidence.",
+      "outputs": "Resolution, or a summarized handoff packet for the human agent.",
+      "rationale": {
+        "summary": "Quality where it matters; only the hard minority pays the premium model and latency cost."
+      }
+    }
+  ],
+  "topology": {
+    "pattern": "supervisor_specialists",
+    "entry_agent": "a-supervisor",
+    "edges": [
+      {
+        "from": "a-supervisor",
+        "to": "a-account",
+        "kind": "delegates_to",
+        "condition": "complaint_type in {account, order, delivery}"
+      },
+      {
+        "from": "a-supervisor",
+        "to": "a-knowledge",
+        "kind": "delegates_to",
+        "condition": "complaint_type in {policy, product, howto}"
+      },
+      {
+        "from": "a-supervisor",
+        "to": "a-senior",
+        "kind": "escalates_to",
+        "condition": "complex OR sensitive OR confidence < 0.7"
+      }
+    ],
+    "rationale": {
+      "summary": "A supervisor routing to focused specialists handles multiple complaint types in one call while keeping routing fast for realtime voice and enabling confidence-based escalation.",
+      "alternatives_considered": [
+        {
+          "option": "Single voice agent with all tools",
+          "rejected_because": "Reconsidered after the user confirmed calls span multiple complaint types; a single agent mixes concerns and is harder to evaluate/tune per type."
+        },
+        {
+          "option": "Fixed sequential pipeline",
+          "rejected_because": "Cannot conditionally route different complaint types or escalate on confidence in a live call."
+        }
+      ]
+    }
+  },
+  "governance": {
+    "gates": [
+      {
+        "id": "hitl-low-confidence",
+        "name": "Confidence-based human handoff",
+        "trigger": {
+          "description": "On low confidence, sensitive cases, or explicit customer request, hand the live call to a human agent (after a retry/clarify).",
+          "conditions": [
+            "confidence < 0.7",
+            "customer requests a human",
+            "sentiment == very_negative",
+            "action outside reversible/light scope"
+          ]
+        },
+        "action": "route_to_role",
+        "owner_role": "Human support agent",
+        "audit_required": true,
+        "rationale": {
+          "summary": "Keeps the customer from getting stuck with a wrong or looping agent; the human takes over mid-call when the agent is unsure or the case exceeds its safe scope."
+        }
+      },
+      {
+        "id": "g-pii-call",
+        "name": "PII handling on call data",
+        "trigger": {
+          "description": "Call audio/transcripts contain PII; handle per internal policy.",
+          "conditions": [
+            "always"
+          ]
+        },
+        "action": "log_only",
+        "owner_role": "Data protection officer",
+        "audit_required": true,
+        "rationale": {
+          "summary": "Recordings/transcripts carry personal data; log and handle under the retention/consent policy."
+        }
+      }
+    ],
+    "compliance_frameworks": [
+      "Internal privacy policy"
+    ]
+  },
+  "data": {
+    "sources": [
+      {
+        "name": "Inbound PSTN calls",
+        "kind": "voice",
+        "phase": "phase 1"
+      },
+      {
+        "name": "CRM / order system",
+        "kind": "structured",
+        "phase": "phase 1"
+      },
+      {
+        "name": "Knowledge base",
+        "kind": "document",
+        "phase": "phase 1"
+      }
+    ],
+    "pipeline_stages": [
+      "call ingress (telephony)",
+      "STT",
+      "route/understand",
+      "lookup or retrieve",
+      "act or answer (TTS)",
+      "handoff if low-confidence",
+      "log to CRM"
+    ],
+    "stores": [
+      {
+        "name": "CRM",
+        "purpose": "Customer/order data and call outcome records."
+      },
+      {
+        "name": "Knowledge base / Azure AI Search",
+        "purpose": "Policy/product retrieval (RAG)."
+      }
+    ],
+    "lineage": "Call -> STT -> route -> (CRM lookup | KB retrieval) -> respond/act (TTS) | human handoff -> CRM log."
+  },
+  "evaluation": {
+    "gold_set": {
+      "size": 60,
+      "source": "Transcribed historical complaint calls",
+      "labels": [
+        "complaint_type",
+        "resolved",
+        "should_handoff"
+      ]
+    },
+    "metrics": [
+      {
+        "name": "Self-resolution rate",
+        "target": ">= 65%",
+        "measurement": "resolved without handoff"
+      },
+      {
+        "name": "Handoff recall",
+        "target": ">= 95%",
+        "measurement": "cases that needed a human were handed off"
+      }
+    ],
+    "release_gate": "Self-resolution rate >= 65% AND handoff recall >= 95% on should-handoff cases AND p95 turn latency < 1.5s",
+    "continuous": true
+  },
+  "security": {
+    "authentication": "Caller identity verified before any account read or action: match caller ID to account, then a knowledge-based challenge or one-time passcode (OTP) to the number/email on file. No account action runs until verified.",
+    "authorization": "Once verified, the agent may only take pre-approved reversible actions on that caller's own account (e.g. update delivery address, reschedule). Anything money-moving or irreversible is out of scope and routed to a human.",
+    "consent": "Play a recording/AI-assistance disclosure at call start and capture consent; honor two-party-consent jurisdictions before recording.",
+    "data_retention": "Recordings and transcripts retained 90 days, then deleted; structured call outcomes retained per CRM policy.",
+    "data_residency": "All call media, transcripts, and model calls kept in the customer's home Azure region; no cross-region processing.",
+    "pii_handling": "Redact PAN/card and government-id patterns from transcripts before they reach the model or logs; store recordings encrypted and access-controlled.",
+    "encryption": "TLS in transit; Azure-managed encryption at rest; managed identity for all service-to-service auth (no keys in code)."
+  },
+  "nfr": {
+    "availability_slo": "99.9% monthly for the call-handling path",
+    "concurrency": "Peak 200 concurrent calls (sizing target); autoscale agent replicas and Speech capacity to this, not to monthly volume",
+    "reliability": "Retry + graceful fallback to human queue on any dependency failure; if the human queue is full, take a callback number.",
+    "latency": "Natural turn-taking: p95 caller-perceived response < 1.5s",
+    "latency_budget": [
+      {
+        "stage": "Telephony + network",
+        "budget_ms": 150,
+        "note": "ACS ingress/egress + jitter buffer"
+      },
+      {
+        "stage": "STT (streaming, partials)",
+        "budget_ms": 300,
+        "note": "final-token latency"
+      },
+      {
+        "stage": "LLM first token (bulk tier)",
+        "budget_ms": 600,
+        "note": "supervisor/specialist routing turn"
+      },
+      {
+        "stage": "TTS (streaming start)",
+        "budget_ms": 250,
+        "note": "time to first audio"
+      },
+      {
+        "stage": "Orchestration overhead",
+        "budget_ms": 150,
+        "note": "tool calls short-circuited off the speech path where possible"
+      }
+    ],
+    "observability": "Per-turn tracing (STT/LLM/TTS latencies), call recording linkage, and cost per call via Azure Monitor / App Insights.",
+    "slos": [
+      "p95 turn latency < 1.5s",
+      "handoff rate < 35%",
+      "call abandonment < 5%",
+      "STT word error rate monitored per locale"
+    ],
+    "guardrails": "Prompt-injection defense on transcribed speech; the agent may never state policy it cannot ground via retrieval; hard scope limit on actions."
+  },
+  "risks": [
+    {
+      "id": "r-halluc",
+      "risk": "Agent states an incorrect policy/answer on a live call",
+      "category": "technical",
+      "severity": "high",
+      "likelihood": "medium",
+      "mitigation": "Force grounding via RAG; if retrieval confidence is low, the agent says it will check and hands off rather than guessing.",
+      "owner_role": "Support operations lead"
+    },
+    {
+      "id": "r-authbypass",
+      "risk": "Caller impersonation leads to an unauthorized account action",
+      "category": "security",
+      "severity": "critical",
+      "likelihood": "low",
+      "mitigation": "Mandatory identity verification (OTP/KBA) before any account read or action; action scope limited to reversible changes.",
+      "owner_role": "Data protection officer"
+    },
+    {
+      "id": "r-latency",
+      "risk": "Latency spikes cause awkward silences and drop-offs",
+      "category": "operational",
+      "severity": "medium",
+      "likelihood": "medium",
+      "mitigation": "Per-stage latency budget with SLO alerting; stream STT/TTS; keep tool calls off the critical speech path; degrade to a holding phrase.",
+      "owner_role": "Platform / SRE"
+    },
+    {
+      "id": "r-consent",
+      "risk": "Recording without valid consent in a two-party-consent jurisdiction",
+      "category": "compliance",
+      "severity": "high",
+      "likelihood": "low",
+      "mitigation": "Consent disclosure at call start; suppress recording where consent is refused or jurisdiction requires; audited.",
+      "owner_role": "Compliance / legal"
+    },
+    {
+      "id": "r-queue",
+      "risk": "Human handoff queue is full when the agent needs to escalate",
+      "category": "operational",
+      "severity": "medium",
+      "likelihood": "medium",
+      "mitigation": "Callback capture + SLA on callback; overflow routing; monitor handoff rate as an SLO.",
+      "owner_role": "Support operations lead"
+    },
+    {
+      "id": "r-injection",
+      "risk": "Voice prompt injection manipulates the agent into unsafe behavior",
+      "category": "security",
+      "severity": "medium",
+      "likelihood": "low",
+      "mitigation": "Input guardrails on transcribed text; hard-coded action scope; the model cannot invoke out-of-scope tools.",
+      "owner_role": "Platform / SRE"
+    }
+  ],
+  "delivery": {
+    "phases": [
+      {
+        "name": "Pilot (internal)",
+        "goal": "Prove the call flow and latency budget on staff test calls",
+        "exit_criteria": "p95 turn latency < 1.5s on the top 3 complaint types; no critical security finding."
+      },
+      {
+        "name": "Shadow mode",
+        "goal": "Agent runs alongside humans on live calls, recommending but not acting",
+        "exit_criteria": "Self-resolution (recommended) would have been correct >= 65%; handoff recall >= 95%."
+      },
+      {
+        "name": "Limited production",
+        "goal": "Live autonomous handling for a low-risk complaint subset (e.g. delivery status) in one region",
+        "exit_criteria": "CSAT >= 4.0, cost per resolved call < $0.50, zero unauthorized actions."
+      },
+      {
+        "name": "Full rollout",
+        "goal": "All in-scope complaint types across regions",
+        "exit_criteria": "Sustained metrics for 4 weeks; runbook + on-call in place."
+      }
+    ],
+    "team": "1 lead engineer, 1 conversational/voice designer, 1 data/RAG engineer, part-time SRE and compliance reviewer.",
+    "estimate": "~8\u201312 weeks to limited production, assuming CRM/KB APIs are available."
+  },
+  "cost": {
+    "assumptions": "Voice cost is driven by per-minute telephony + speech and by peak concurrency, not just tokens. Assume ~40,000 calls/mo, ~4 min average handle time (~160,000 min/mo), 200 peak concurrent. Unit economics target: < $0.50 per self-resolved call vs ~$6 fully-loaded human call.",
+    "components": [
+      {
+        "name": "Azure Communication Services (telephony, per-min)",
+        "monthly_low_usd": 300,
+        "monthly_high_usd": 1600,
+        "note": "~160k min/mo inbound"
+      },
+      {
+        "name": "Azure AI Speech (STT+TTS, per-min)",
+        "monthly_low_usd": 250,
+        "monthly_high_usd": 1200
+      },
+      {
+        "name": "Foundry model spend (gpt-4.1-mini bulk + gpt-4.1 escalation)",
+        "monthly_low_usd": 150,
+        "monthly_high_usd": 500
+      },
+      {
+        "name": "Azure AI Search (RAG)",
+        "monthly_low_usd": 75,
+        "monthly_high_usd": 500
+      },
+      {
+        "name": "Hosted agent compute + monitoring",
+        "monthly_low_usd": 100,
+        "monthly_high_usd": 400
+      }
+    ],
+    "envelope_usd": {
+      "low": 875,
+      "high": 4200
+    }
+  },
+  "deployment": {
+    "target_platform": "foundry_agents",
+    "foundry": {
+      "project": "jy-voice",
+      "agent_mapping": [
+        {
+          "agent_id": "a-supervisor",
+          "foundry_agent_name": "VoiceComplaintSupervisor"
+        },
+        {
+          "agent_id": "a-account",
+          "foundry_agent_name": "AccountSpecialist"
+        },
+        {
+          "agent_id": "a-knowledge",
+          "foundry_agent_name": "KnowledgeSpecialist"
+        },
+        {
+          "agent_id": "a-senior",
+          "foundry_agent_name": "SeniorComplaintHandler"
+        }
+      ]
+    },
+    "status": "not_deployed"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "blueprint": "bp-expense-approval",
+  "reviewer": "finance-architect",
+  "date": "2026-07-05",
+  "decisions": [
+    {
+      "node": "agent:a-approval",
+      "action": "reject",
+      "reason": "Vendor payments over $200 need a second-agent fraud check; employee reimbursements do not. We were burned by vendor fraud last year.",
+      "learn": {
+        "kind": "gate",
+        "target": "vendor-fraud-check",
+        "name": "Vendor fraud second-agent check",
+        "domain": ["expense"],
+        "condition": "payee_type == vendor AND amount > 200",
+        "action": "require_second_agent_review"
+      }
+    },
+    { "node": "decision:d-erp-backend", "action": "approve" }
+  ]
+}

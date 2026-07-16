@@ -1,0 +1,20 @@
+{
+  "blueprint": "bp-vendor-onboarding",
+  "reviewer": "procurement-architect",
+  "date": "2026-07-06",
+  "decisions": [
+    {
+      "node": "agent:a-payment-setup",
+      "action": "reject",
+      "reason": "Same lesson as the expense system: any vendor payout path needs the fraud second-check before money moves.",
+      "learn": {
+        "kind": "gate",
+        "target": "vendor-fraud-check",
+        "name": "Vendor fraud second-agent check",
+        "domain": ["accounts-payable"],
+        "condition": "payee_type == vendor AND amount > 200",
+        "action": "require_second_agent_review"
+      }
+    }
+  ]
+}
