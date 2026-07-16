@@ -18,9 +18,18 @@ exist and *why* — and hands the agent business logic off to `build-foundry-age
 
 ## Why it exists
 
-Downstream skills start at *"scaffold an agent, then customize per intent"* — they assume the design
-is already decided. Ask a general model to design an agentic system and you get a plausible-but-wrong
-picture nobody can sign off on. Blueprint beats that by making the design:
+Building agents is no longer the hard part — the Foundry Agents Platform and skills like
+`build-foundry-agents` mean teams largely know *how* to build and run them. The bottleneck has moved
+upstream to **what to build, and why**. Deciding what to build from a blank canvas is a universal
+problem, but it bites hardest when an organization converts existing systems into agentic automations
+and has to answer: *which agents do we actually need?* Today that whole design-time burden lands on the
+customer — which agents should exist and why, which model each one runs and at what cost/latency
+trade-off, what data and infrastructure to connect, how to structure the system, and which risks and
+governance controls to plan for. That reasoning is heavy and easy to get wrong, so proposals arrive as
+plausible-but-wrong designs with no defensible rationale or decision trail — the very thing an architect
+needs to review, be accountable for, and approve.
+
+Blueprint lifts that burden by making the design:
 
 - **Collaborative** — a mandatory, guess-and-react **interview** (business *and* technical: cost,
   per-agent model choice, data sourcing, identity, risks) the user actually shapes. No blueprint is
