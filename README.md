@@ -89,7 +89,3 @@ install the deps, restart the agent, and run the self-test. Full steps: [INSTALL
   works — pair it with Foundry's `observe`/eval workflow for behavioral depth.
 - Model prices in `scripts/render_blueprint.py` are **indicative** and must be verified against current
   Azure pricing.
-
-## License
-
-[MIT](LICENSE) © 2026 Jaeyong Lee.
