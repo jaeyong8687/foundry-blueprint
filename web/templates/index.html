@@ -4,336 +4,404 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Blueprint — intent to agentic-system design</title>
+<link rel="stylesheet" href="/static/vscode-theme.css">
+<link rel="stylesheet" href="/static/app.css">
 <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
-<style>
-  :root { --bg:#0d1117; --panel:#161b22; --border:#30363d; --fg:#e6edf3; --muted:#8b949e;
-          --accent:#2f81f7; --accent2:#238636; --warn:#d29922; --danger:#f85149; }
-  * { box-sizing:border-box; }
-  body { margin:0; font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
-         background:var(--bg); color:var(--fg); }
-  header { padding:18px 24px; border-bottom:1px solid var(--border); display:flex; align-items:baseline; gap:12px; }
-  header h1 { font-size:17px; margin:0; font-weight:600; }
-  header .sub { color:var(--muted); font-size:13px; }
-  main { max-width:920px; margin:0 auto; padding:28px 24px 80px; }
-  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:22px; margin-bottom:18px; }
-  h2 { font-size:15px; margin:0 0 14px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; font-weight:600; }
-  textarea { width:100%; min-height:92px; background:#0d1117; color:var(--fg); border:1px solid var(--border);
-             border-radius:8px; padding:12px; font:inherit; resize:vertical; }
-  button { font:inherit; cursor:pointer; border:1px solid var(--border); background:#21262d; color:var(--fg);
-           border-radius:8px; padding:10px 16px; }
-  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
-  button.go { background:var(--accent2); border-color:var(--accent2); color:#fff; font-weight:600; }
-  button:disabled { opacity:.5; cursor:default; }
-  .choices { display:flex; flex-direction:column; gap:10px; margin:16px 0; }
-  .choice { text-align:left; padding:14px 16px; border-radius:9px; }
-  .choice:hover { border-color:var(--accent); }
-  .choice.rec { border-color:#1f6feb55; }
-  .choice .tag { color:var(--accent); font-size:12px; margin-left:8px; }
-  .qhead { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:6px; }
-  .qhead .step { color:var(--muted); font-size:13px; }
-  .qtext { font-size:18px; font-weight:600; margin:4px 0 6px; }
-  .modebadge { font-size:12px; padding:3px 10px; border-radius:999px; border:1px solid var(--border); color:var(--muted); white-space:nowrap; }
-  .modebadge.llm { border-color:#2f81f755; color:#79c0ff; }
-  .modebadge.scripted { border-color:#9e6a0355; color:var(--warn); }
-  .qreply { background:#0d1117; border:1px solid var(--border); border-left:3px solid var(--accent);
-            border-radius:0 8px 8px 0; padding:10px 14px; margin:2px 0 14px; color:var(--fg); font-size:14px; }
-  .qsub { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:2px; }
-  .thinking { color:var(--muted); font-style:italic; padding:8px 2px; }
-  .bar { height:4px; background:#21262d; border-radius:3px; overflow:hidden; margin-top:14px; }
-  .bar > i { display:block; height:100%; width:100%; transform:scaleX(0); transform-origin:left;
-             background:var(--accent); transition:transform .25s; }
-  .freeform { display:flex; gap:10px; margin-top:6px; }
-  .freeform input { flex:1; background:#0d1117; color:var(--fg); border:1px solid var(--border); border-radius:8px; padding:10px; }
-  .pill { display:inline-block; padding:3px 10px; border-radius:999px; font-size:12px; border:1px solid var(--border); margin:0 6px 6px 0; }
-  .pill.ok { border-color:#238636; color:#3fb950; }
-  .pill.warn { border-color:#9e6a03; color:var(--warn); }
-  .md { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:8px 26px 26px; }
-  .md h1 { font-size:24px; border-bottom:1px solid var(--border); padding-bottom:10px; }
-  .md h2 { color:var(--fg); text-transform:none; letter-spacing:0; font-size:19px; margin-top:26px; }
-  .md h3 { font-size:16px; }
-  .md table { border-collapse:collapse; width:100%; margin:12px 0; font-size:13.5px; }
-  .md th, .md td { border:1px solid var(--border); padding:7px 10px; text-align:left; vertical-align:top; }
-  .md th { background:#0d1117; }
-  .md code { background:#0d1117; padding:1px 5px; border-radius:4px; font-size:12.5px; }
-  .md blockquote { border-left:3px solid var(--warn); margin:12px 0; padding:6px 14px; color:var(--muted); background:#1c1a12; border-radius:0 6px 6px 0; }
-  .md .mermaid { background:#fff; border-radius:8px; padding:14px; margin:14px 0; text-align:center; }
-  .toolbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:16px; }
-  .muted { color:var(--muted); }
-  .hidden { display:none; }
-  .banner { padding:12px 16px; border-radius:9px; margin-bottom:16px; font-size:14px; }
-  .banner.ok { background:#12261a; border:1px solid #238636; }
-  .banner.warn { background:#1c1a12; border:1px solid #9e6a03; }
-  .step-title { font-size:13px; color:var(--muted); margin:18px 0 8px; font-weight:600; }
-  .filetree { background:#0d1117; border:1px solid var(--border); border-radius:8px; padding:12px 14px;
-              font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12.5px; color:var(--muted);
-              white-space:pre; overflow-x:auto; max-height:220px; }
-  .filetree b { color:var(--fg); font-weight:600; }
-  .cmd { position:relative; background:#0d1117; border:1px solid var(--border); border-radius:8px;
-         padding:12px 44px 12px 14px; margin:8px 0; font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
-         font-size:12.5px; white-space:pre-wrap; word-break:break-all; }
-  .cmd .copy { position:absolute; top:8px; right:8px; padding:4px 9px; font-size:11px; border-radius:6px; }
-  .cmd .c { color:var(--muted); } .cmd .k { color:#3fb950; }
-  .redline { background:#1c1212; border:1px solid #6a1f1f; border-radius:8px; padding:12px 14px;
-             font-size:13px; margin:14px 0 0; }
-  .redline b { color:var(--danger); }
-  .ready { display:inline-flex; align-items:center; gap:7px; font-size:13px; margin:6px 0; }
-  .deploybar { display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin:14px 0 4px; }
-  .deploybar label { font-size:13px; color:var(--muted); display:inline-flex; align-items:center; gap:7px; }
-  .deploybar select { background:#0d1117; color:var(--fg); border:1px solid var(--border); border-radius:7px; padding:7px 9px; font:inherit; }
-  .deploybar .chk { cursor:pointer; }
-  .deploybar .go { margin-left:auto; }
-  .console { background:#010409; border:1px solid var(--border); border-radius:8px; padding:12px 14px;
-             font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; line-height:1.5;
-             color:#c9d1d9; max-height:340px; overflow-y:auto; margin:10px 0; white-space:pre-wrap; word-break:break-word; }
-  .cline { white-space:pre-wrap; }
-  .cline:first-child { margin-top:0; }
-  .spin { display:inline-block; animation:sp 1s linear infinite; }
-  @keyframes sp { to { transform:rotate(360deg); } }
-</style>
+<script type="importmap">
+{
+  "imports": {
+    "react": "https://esm.sh/react@18.3.1",
+    "react-dom": "https://esm.sh/react-dom@18.3.1",
+    "react-dom/client": "https://esm.sh/react-dom@18.3.1/client",
+    "react/jsx-runtime": "https://esm.sh/react@18.3.1/jsx-runtime",
+    "@fluentui/react-components": "https://esm.sh/@fluentui/react-components@9?external=react,react-dom",
+    "@fluentui/react-icons": "https://esm.sh/@fluentui/react-icons@2?external=react,react-dom",
+    "vsc-ui-react": "https://esm.sh/vsc-ui-react@1.2.0?external=react,react-dom,@fluentui/react-components,@fluentui/react-icons",
+    "htm": "https://esm.sh/htm@3.1.1"
+  }
+}
+</script>
 </head>
 <body>
-<header>
-  <h1>🧭 Blueprint</h1>
-  <span class="sub">free-text intent → guided interview → a reviewable architecture BLUEPRINT.md</span>
-</header>
-<main>
+<div id="root"></div>
+<script type="module">
+import React, { useState, useEffect, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import htm from "htm";
+import { FluentProvider, webDarkTheme } from "@fluentui/react-components";
+import { VscButton, VscTextarea, VscInput, VscDropdown, VscOption, VscCheckbox,
+         VscBadge, VscDivider, VscTabList, VscTab,
+         VscMessageBar, VscMessageBarBody, VscMessageBarTitle } from "vsc-ui-react";
 
-  <!-- Step 1: intent -->
-  <section id="intentCard" class="card">
-    <h2>1 · What do you want to build?</h2>
-    <textarea id="intent" placeholder="e.g. A voice agent that handles inbound customer complaint calls, resolves routine ones, and hands off risky cases to a human."></textarea>
-    <div style="margin-top:14px"><button class="primary" onclick="start()">Start the interview →</button></div>
-    <p class="muted" style="margin-bottom:0">The agent interviews you one question at a time (guess-and-react), then designs a governed, rationale-bearing blueprint you can review.</p>
-  </section>
+const html = htm.bind(React.createElement);
+const REGIONS = ["eastus2", "westus", "swedencentral", "eastus", "westus3"];
 
-  <!-- Step 2: interview -->
-  <section id="qCard" class="card hidden">
-    <div class="qhead">
-      <h2 style="margin:0">2 · Interview</h2>
-      <span id="qMode" class="modebadge"></span>
-    </div>
-    <div id="qReply" class="qreply hidden"></div>
-    <div class="qsub"><span class="muted" id="qAxis"></span><span class="step" id="qStep"></span></div>
-    <div class="qtext" id="qText"></div>
-    <div class="choices" id="qChoices"></div>
-    <div class="freeform">
-      <input id="qFree" placeholder="…or type your own answer" onkeydown="if(event.key==='Enter')answerFree()">
-      <button onclick="answerFree()">Send</button>
-    </div>
-    <div class="bar"><i id="qBar" style="width:0%"></i></div>
-  </section>
-
-  <!-- Step 3: blueprint -->
-  <section id="resultCard" class="hidden">
-    <div id="banner"></div>
-    <div class="toolbar">
-      <button class="go" id="approveBtn" onclick="approve()">✔ Approve design</button>
-      <button onclick="download()">⭳ Download blueprint.json</button>
-      <button onclick="location.reload()">↺ New</button>
-      <span id="coverage"></span>
-    </div>
-    <div class="md" id="md"></div>
-  </section>
-
-  <!-- Step 4: deploy (revealed only after approval) -->
-  <section id="deployCard" class="card hidden">
-    <h2>4 · Deploy to Foundry portal</h2>
-    <p class="muted" style="margin-top:0">Approved. One click scaffolds real Foundry agents and runs
-      <code>azd up</code> on this machine — they land in <b>your</b> Azure AI Foundry portal
-      Playground. No copy-paste: you're already logged in via azd and the subscription is auto-detected.</p>
-    <div class="deploybar">
-      <label>Region
-        <select id="region">
-          <option value="eastus2">eastus2</option>
-          <option value="westus">westus</option>
-          <option value="swedencentral">swedencentral</option>
-          <option value="eastus">eastus</option>
-          <option value="westus3">westus3</option>
-        </select>
-      </label>
-      <label class="chk" title="A cloud agent can't reach 127.0.0.1 — only useful for a local run."><input type="checkbox" id="wireMcp"> wire local governance MCP</label>
-      <button class="go" id="deployBtn" onclick="deploy()">🚀 Deploy to Foundry portal now</button>
-    </div>
-    <div class="redline"><b>Heads-up:</b> this runs <code>azd up</code> and provisions
-      <b>billable</b> Azure resources in your subscription. One click does the whole thing.</div>
-    <div id="deployOut" class="hidden"></div>
-  </section>
-
-</main>
-<script>
-mermaid.initialize({ startOnLoad:false, theme:"default", securityLevel:"loose" });
-let SID=null, RESULT=null, DRYRUN=false, CUR_AXIS=null;
-fetch("/api/config").then(r=>r.json()).then(c=>{ DRYRUN=!!c.dryrun; }).catch(()=>{});
-
-async function post(url, body){
-  const r = await fetch(url, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+// Fluent's onChange hands back (event, data); read data.value, falling back to the raw target.
+const txt = (ev, data) => (data && data.value !== undefined) ? data.value
+                        : (ev && ev.target ? ev.target.value : "");
+async function post(url, body) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
+                               body: JSON.stringify(body) });
   return r.json();
 }
-async function start(){
-  const intent = document.getElementById("intent").value.trim();
-  if(!intent){ alert("Describe what you want to build first."); return; }
-  document.getElementById("intentCard").classList.add("hidden");
-  document.getElementById("qCard").classList.remove("hidden");
-  document.getElementById("qText").textContent="";
-  document.getElementById("qReply").classList.add("hidden");
-  showThinking("🤖 reading your intent…");
-  const d = await post("/api/start", {intent});
-  if(d.error){ alert(d.error); return; }
-  SID = d.sid;
-  renderQ(d);
+async function getJSON(url) { const r = await fetch(url); return r.json(); }
+
+// Blueprint markdown -> HTML, pulling mermaid fences out first so marked doesn't mangle them,
+// then letting mermaid render the diagrams in place. Mirrors the vanilla renderer it replaces.
+function Blueprint({ md }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !window.marked) return;
+    const blocks = [];
+    const src = md.replace(/```mermaid\n([\s\S]*?)```/g, (m, code) => {
+      blocks.push(code); return `@@MERMAID${blocks.length - 1}@@`;
+    });
+    let out = window.marked.parse(src);
+    out = out.replace(/@@MERMAID(\d+)@@/g, (m, i) => `<div class="mermaid">${blocks[i]}</div>`);
+    el.innerHTML = out;
+    const nodes = el.querySelectorAll(".mermaid");
+    nodes.forEach((n, i) => { n.id = "mmd" + Date.now() + "_" + i; });
+    try { if (window.mermaid && nodes.length) window.mermaid.run({ nodes }); } catch (e) { /* diagram optional */ }
+  }, [md]);
+  return html`<div class="md" ref=${ref}></div>`;
 }
-function showThinking(msg){
-  const box=document.getElementById("qChoices");
-  box.innerHTML='<div class="thinking"><span class="spin">↻</span> '+(msg||"thinking…")+'</div>';
+
+function ModeBadge({ mode }) {
+  return html`<${VscBadge}>${mode === "llm" ? "🤖 gpt-4o-mini" : "📋 scripted"}<//>`;
 }
-function renderQ(d){
-  const q = d.question;
-  CUR_AXIS = q.axis;
-  const mb=document.getElementById("qMode");
-  if(d.mode==="llm"){ mb.className="modebadge llm"; mb.textContent="🤖 gpt-4o-mini"; }
-  else { mb.className="modebadge scripted"; mb.textContent="📋 scripted"; }
-  const rep=document.getElementById("qReply");
-  if(d.reply){ rep.textContent=d.reply; rep.classList.remove("hidden"); }
-  else rep.classList.add("hidden");
-  document.getElementById("qAxis").textContent = q.axis.replace(/_/g," ");
-  document.getElementById("qStep").textContent = `${d.step} / ${d.total}`;
-  document.getElementById("qText").textContent = q.q;
-  document.getElementById("qBar").style.transform = "scaleX(" + ((d.step-1)/d.total) + ")";
-  const box = document.getElementById("qChoices"); box.innerHTML="";
-  q.choices.forEach((c,i)=>{
-    const b=document.createElement("button");
-    b.className="choice"+(i===0?" rec":"");
-    b.innerHTML = c.label + (i===0?'<span class="tag">recommended</span>':"");
-    b.onclick=()=>submit(q.axis, c.value);
-    box.appendChild(b);
-  });
-  document.getElementById("qFree").value="";
-}
-async function submit(axis, value){
-  showThinking("🤖 thinking…");
-  const d = await post("/api/answer", {sid:SID, axis, value});
-  if(d.error){ alert(d.error); return; }
-  if(d.done){ showResult(d); } else { renderQ(d); }
-}
-function answerFree(){
-  const v = document.getElementById("qFree").value.trim();
-  if(!v || !CUR_AXIS) return;
-  submit(CUR_AXIS, v);
-}
-async function showResult(d){
-  RESULT = d;
-  document.getElementById("qCard").classList.add("hidden");
-  const res = document.getElementById("resultCard"); res.classList.remove("hidden");
-  // banner
-  const b = document.getElementById("banner");
-  b.className = "banner " + (d.valid ? "ok":"warn");
-  b.innerHTML = d.valid
-    ? "✓ <b>Valid draft blueprint generated.</b> Review it below — sections marked ⚠️ still need your input before this is build-ready."
-    : "⚠️ Blueprint has validation errors: " + JSON.stringify(d.errors);
-  // coverage pills
-  const cov = document.getElementById("coverage");
-  let html = "";
-  if(d.patterns.length) d.patterns.forEach(p=> html += `<span class="pill ok" title="${p.why.join(', ')}">✓ ${p.id}</span>`);
-  else html += `<span class="pill warn">no curated pattern matched — uncurated design</span>`;
-  (d.flagged||[]).forEach(f=> html += `<span class="pill warn">⚠ ${f}</span>`);
-  cov.innerHTML = html;
-  // markdown -> html, then render mermaid
-  renderMarkdown(d.markdown);
-}
-function renderMarkdown(md){
-  const el = document.getElementById("md");
-  // extract mermaid blocks so marked doesn't mangle them
-  const blocks=[];
-  md = md.replace(/```mermaid\n([\s\S]*?)```/g,(m,code)=>{ blocks.push(code); return `@@MERMAID${blocks.length-1}@@`; });
-  el.innerHTML = marked.parse(md);
-  // swap placeholders (they land inside <p> after marked)
-  el.innerHTML = el.innerHTML.replace(/@@MERMAID(\d+)@@/g,(m,i)=>`<div class="mermaid">${blocks[i]}</div>`);
-  document.querySelectorAll(".md .mermaid").forEach((n,i)=> n.id="mmd"+i);
-  mermaid.run({ querySelector:".md .mermaid" });
-}
-async function approve(){
-  if(!RESULT) return;
-  const d = await post("/api/approve", {sid:SID});
-  if(d.error){
-    const b=document.getElementById("banner"); b.className="banner warn";
-    b.innerHTML="⚠️ "+d.error+(d.errors?" "+JSON.stringify(d.errors):"");
-    return;
+
+function App() {
+  const [dryrun, setDryrun] = useState(false);
+  const [stage, setStage] = useState("intent");        // intent | interview | blueprint | deploy
+
+  // intent
+  const [intent, setIntent] = useState("");
+  const [intentErr, setIntentErr] = useState(false);
+
+  // interview
+  const [sid, setSid] = useState(null);
+  const [q, setQ] = useState(null);                    // { axis, q, choices }
+  const [mode, setMode] = useState("scripted");
+  const [reply, setReply] = useState("");
+  const [step, setStep] = useState(0);
+  const [total, setTotal] = useState(13);
+  const [thinking, setThinking] = useState(false);
+  const [free, setFree] = useState("");
+
+  // blueprint / approval
+  const [result, setResult] = useState(null);          // finish payload
+  const [notice, setNotice] = useState(null);          // { intent, title, body }
+  const [approved, setApproved] = useState(false);
+
+  // deploy
+  const [region, setRegion] = useState("eastus2");
+  const [wireMcp, setWireMcp] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [deploying, setDeploying] = useState(false);
+  const [deployStarted, setDeployStarted] = useState(false);
+  const [phase, setPhase] = useState("");
+  const [lines, setLines] = useState([]);
+  const [dDone, setDDone] = useState(false);
+  const [dOk, setDOk] = useState(false);
+  const [dUrl, setDUrl] = useState(null);
+  const [dErr, setDErr] = useState(null);
+
+  const deployRef = useRef(null);
+  const consoleRef = useRef(null);
+
+  useEffect(() => { getJSON("/api/config").then(c => setDryrun(!!c.dryrun)).catch(() => {}); }, []);
+  useEffect(() => {
+    if (window.mermaid) window.mermaid.initialize({ startOnLoad: false, theme: "default", securityLevel: "loose" });
+  }, []);
+  useEffect(() => {  // keep the deploy console pinned to the newest line
+    if (consoleRef.current) consoleRef.current.scrollTop = consoleRef.current.scrollHeight;
+  }, [lines]);
+
+  const reached = { intent: true, interview: !!sid, blueprint: !!result, deploy: approved };
+
+  function applyTurn(d) {
+    setFree("");
+    if (d.done) {
+      setResult(d);
+      setStage("blueprint");
+      setNotice(d.valid
+        ? { intent: "success", title: "Valid draft blueprint generated.",
+            body: "Review it below — sections marked ⚠️ still need your input before this is build-ready." }
+        : { intent: "warning", title: "Blueprint has validation errors.",
+            body: JSON.stringify(d.errors) });
+      return;
+    }
+    setMode(d.mode); setReply(d.reply || ""); setQ(d.question);
+    setStep(d.step); setTotal(d.total);
   }
-  RESULT.blueprint.meta.status="approved";
-  const btn=document.getElementById("approveBtn"); btn.textContent="✔ Approved"; btn.disabled=true;
-  const b=document.getElementById("banner"); b.className="banner ok";
-  b.innerHTML="✓ <b>Approved.</b> Saved to <code>"+d.saved+"</code>. Deployment is now unlocked below.";
-  const dc=document.getElementById("deployCard"); dc.classList.remove("hidden");
-  dc.scrollIntoView({behavior:"smooth", block:"start"});
-}
-async function deploy(){
-  const warn = DRYRUN
-    ? "REHEARSAL mode (BLUEPRINT_DEPLOY_DRYRUN) — this simulates the deploy with NO Azure resources and NO cost.\n\nRun the rehearsal?"
-    : "This runs `azd up` and provisions BILLABLE Azure resources in your subscription.\n\nContinue with a real deploy to your Foundry portal?";
-  if(!confirm(warn)) return;
-  const btn=document.getElementById("deployBtn");
-  const region=document.getElementById("region"), wire=document.getElementById("wireMcp");
-  btn.disabled=true; btn.innerHTML='<span class="spin">↻</span> '+(DRYRUN?"Rehearsing…":"Deploying…");
-  region.disabled=true; wire.disabled=true;
-  const out=document.getElementById("deployOut"); out.classList.remove("hidden");
-  out.innerHTML = (DRYRUN?`<div class="banner warn" style="margin:0 0 10px">↻ <b>Rehearsal mode</b> — simulated deploy, no Azure resources created. Restart the app without <code>BLUEPRINT_DEPLOY_DRYRUN</code> for a real deploy.</div>`:``)
-                + `<div class="step-title" id="phase">Starting…</div>`
-                + `<div class="console" id="console"></div><div id="deployDone"></div>`;
-  const d = await post("/api/deploy", {sid:SID, location:region.value, wire_mcp:wire.checked});
-  if(d.error){ failDeploy(d.error); return; }
-  DRYRUN = !!d.dryrun;
-  poll(0);
-}
-function appendLines(lines){
-  const c=document.getElementById("console"); if(!c) return;
-  lines.forEach(l=>{ const div=document.createElement("div"); div.className="cline"; div.textContent=l; c.appendChild(div); });
-  c.scrollTop=c.scrollHeight;
-}
-async function poll(since){
-  let d;
-  try { d = await (await fetch("/api/deploy/status?sid="+SID+"&since="+since)).json(); }
-  catch(e){ setTimeout(()=>poll(since), 1600); return; }
-  if(d.error && d.done===undefined){ failDeploy(d.error); return; }
-  if(d.lines && d.lines.length) appendLines(d.lines);
-  const ph=document.getElementById("phase");
-  if(ph) ph.innerHTML = d.done ? d.phase : `<span class="spin">↻</span> ${d.phase} …`;
-  if(d.done){ finishDeploy(d); return; }
-  setTimeout(()=>poll(d.next), 1400);
-}
-function finishDeploy(d){
-  const btn=document.getElementById("deployBtn");
-  const done=document.getElementById("deployDone");
-  if(d.ok){
-    btn.textContent = DRYRUN ? "✓ Rehearsed" : "✓ Deployed";
-    const link = d.url ? `<a href="${d.url}" target="_blank">${d.url}</a>`
-                       : `<a href="https://ai.azure.com" target="_blank">ai.azure.com</a>`;
-    done.innerHTML = DRYRUN
-      ? `<div class="banner warn" style="margin-top:12px">✓ <b>Rehearsal complete</b> — no real resources created. In a real run your agents would be live at ${link}.</div>`
-      : `<div class="banner ok" style="margin-top:12px">✓ <b>Live in your Foundry portal.</b> Open the Playground → ${link}</div>`;
-  } else {
-    resetDeployControls("↻ Retry deploy");
-    done.innerHTML=`<div class="banner warn" style="margin-top:12px">⚠️ ${d.error||"Deploy failed — see the console above."}</div>`;
+
+  async function start() {
+    const t = intent.trim();
+    if (!t) { setIntentErr(true); return; }
+    setIntentErr(false); setStage("interview"); setQ(null); setReply(""); setThinking(true);
+    const d = await post("/api/start", { intent: t });
+    setThinking(false);
+    if (d.error) { setStage("intent"); setIntentErr(true); return; }
+    setSid(d.sid); applyTurn(d);
   }
+
+  async function submit(axis, value) {
+    if (!axis || !value) return;
+    setThinking(true);
+    const d = await post("/api/answer", { sid, axis, value });
+    setThinking(false);
+    if (d.error) { setNotice({ intent: "error", title: "", body: d.error }); return; }
+    applyTurn(d);
+  }
+  function submitFree() { const v = free.trim(); if (v && q) submit(q.axis, v); }
+
+  async function approve() {
+    const d = await post("/api/approve", { sid });
+    if (d.error) {
+      setNotice({ intent: "warning", title: "", body: d.error + (d.errors ? " " + JSON.stringify(d.errors) : "") });
+      return;
+    }
+    setApproved(true); setStage("deploy");
+    setNotice({ intent: "success", title: "Approved.",
+                body: "Saved to " + d.saved + ". Deployment is now unlocked below." });
+    setTimeout(() => { if (deployRef.current) deployRef.current.scrollIntoView({ behavior: "smooth", block: "start" }); }, 60);
+  }
+
+  async function runDeploy() {
+    setConfirmOpen(false); setDeploying(true); setDeployStarted(true);
+    setLines([]); setDDone(false); setDOk(false); setDErr(null); setDUrl(null);
+    setPhase("Starting…");
+    const d = await post("/api/deploy", { sid, location: region, wire_mcp: wireMcp });
+    if (d.error) { setDeploying(false); setDDone(true); setDOk(false); setDErr(d.error); return; }
+    setDryrun(!!d.dryrun);
+    poll(0);
+  }
+  async function poll(since) {
+    let d;
+    try { d = await getJSON("/api/deploy/status?sid=" + sid + "&since=" + since); }
+    catch (e) { setTimeout(() => poll(since), 1600); return; }
+    if (d.error && d.done === undefined) { setDeploying(false); setDDone(true); setDOk(false); setDErr(d.error); return; }
+    if (d.lines && d.lines.length) setLines(prev => prev.concat(d.lines));
+    setPhase(d.phase);
+    if (d.done) {
+      setDeploying(false); setDDone(true); setDOk(!!d.ok); setDUrl(d.url || null);
+      if (!d.ok) setDErr(d.error || "Deploy failed — see the console above.");
+      return;
+    }
+    setTimeout(() => poll(d.next), 1400);
+  }
+
+  function download() {
+    if (!result) return;
+    const blob = new Blob([JSON.stringify(result.blueprint, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = (result.blueprint.meta.id || "blueprint") + ".blueprint.json";
+    a.click();
+  }
+
+  const frac = total ? Math.max(0, step - 1) / total : 0;
+  const portalUrl = dUrl || "https://ai.azure.com";
+
+  // ---- tabs (progress indicator; only reached stages are selectable) ----
+  const tabs = [["intent", "1 Intent"], ["interview", "2 Interview"],
+                ["blueprint", "3 Blueprint"], ["deploy", "4 Deploy"]];
+
+  return html`
+  <${FluentProvider} theme=${webDarkTheme} style=${{ background: "transparent" }}>
+    <div class="app">
+      <div class="titlebar">
+        <span class="logo">🧭 Blueprint</span>
+        <span class="sub">free-text intent → guided interview → a reviewable BLUEPRINT.md → one-click deploy</span>
+        <span class="spacer"></span>
+        <span class="badges">
+          ${stage !== "intent" ? html`<${ModeBadge} mode=${mode} />` : null}
+          <${VscBadge}>${dryrun ? "● REHEARSAL" : "● LIVE"}<//>
+        </span>
+      </div>
+
+      <div class="tabsrow">
+        <${VscTabList} selectedValue=${stage}
+            onTabSelect=${(_, d) => { if (reached[d.value]) setStage(d.value); }}>
+          ${tabs.map(([v, label]) => html`
+            <${VscTab} key=${v} value=${v} disabled=${!reached[v]}>${label}<//>`)}
+        <//>
+      </div>
+
+      <div class="work"><div class="wrap">
+
+        ${stage === "intent" ? html`
+          <section class="panel">
+            <h2>1 · What do you want to build?</h2>
+            <${VscTextarea} value=${intent}
+              onChange=${(e, d) => { setIntent(txt(e, d)); if (intentErr) setIntentErr(false); }}
+              placeholder="e.g. A voice agent that handles inbound customer complaint calls, resolves routine ones, and hands off risky cases to a human."
+              style=${{ width: "100%", minHeight: "96px" }} />
+            <div class="row mt12">
+              <${VscButton} appearance="primary" onClick=${() => start()}>Start the interview →<//>
+            </div>
+            ${intentErr ? html`
+              <div class="mt12"><${VscMessageBar} intent="warning">
+                <${VscMessageBarBody}>Describe what you want to build first.<//>
+              <//></div>` : null}
+            <p class="muted mt12 mb0">The agent interviews you one question at a time (guess-and-react),
+              then designs a governed, rationale-bearing blueprint you can review.</p>
+          </section>` : null}
+
+        ${stage === "interview" ? html`
+          <section class="panel">
+            <div class="qhead">
+              <h2 style=${{ margin: 0 }}>2 · Interview</h2>
+              <${ModeBadge} mode=${mode} />
+            </div>
+            ${thinking && !q ? html`
+              <div class="thinking"><span class="spin">↻</span> 🤖 reading your intent…</div>` : null}
+            ${q ? html`
+              ${reply ? html`<div class="qreply">${reply}</div>` : null}
+              <div class="qhead">
+                <span class="qaxis">${q.axis.replace(/_/g, " ")}</span>
+                <span class="qstep">${step} / ${total}</span>
+              </div>
+              <div class="qtext">${q.q}</div>
+              <div class="choices">
+                ${(q.choices || []).map((c, i) => html`
+                  <${VscButton} key=${c.value + i}
+                      appearance=${i === 0 ? "primary" : "secondary"}
+                      disabled=${thinking}
+                      onClick=${() => submit(q.axis, c.value)}>
+                    ${c.label}${i === 0 ? html`<span class="muted" style=${{ marginLeft: 8, fontSize: 11 }}>· recommended</span>` : null}
+                  <//>`)}
+              </div>
+              <div class="freeform">
+                <${VscInput} value=${free} disabled=${thinking}
+                  onChange=${(e, d) => setFree(txt(e, d))}
+                  onKeyDown=${(e) => { if (e.key === "Enter") submitFree(); }}
+                  placeholder="…or type your own answer" />
+                <${VscButton} disabled=${thinking || !free.trim()} onClick=${submitFree}>Send<//>
+              </div>
+              ${thinking ? html`<div class="thinking"><span class="spin">↻</span> 🤖 thinking…</div>` : null}
+              <div class="progress"><i style=${{ transform: "scaleX(" + frac + ")" }}></i></div>` : null}
+          </section>` : null}
+
+        ${result && (stage === "blueprint" || stage === "deploy") ? html`
+          <section>
+            ${notice ? html`
+              <div style=${{ marginBottom: 14 }}>
+                <${VscMessageBar} intent=${notice.intent}>
+                  <${VscMessageBarBody}>
+                    ${notice.title ? html`<${VscMessageBarTitle}>${notice.title}<//> ` : null}${notice.body}
+                  <//>
+                <//>
+              </div>` : null}
+            <div class="row" style=${{ marginBottom: 14 }}>
+              <${VscButton} appearance="primary" disabled=${approved} onClick=${approve}>
+                ${approved ? "✔ Approved" : "✔ Approve design"}<//>
+              <${VscButton} onClick=${download}>⭳ Download blueprint.json<//>
+              <${VscButton} onClick=${() => location.reload()}>↺ New<//>
+              <span class="spacer"></span>
+              <span class="pills">
+                ${result.patterns && result.patterns.length
+                  ? result.patterns.map(p => html`<span key=${p.id} class="pill ok" title=${(p.why || []).join(", ")}>✓ ${p.id}</span>`)
+                  : html`<span class="pill warn">no curated pattern matched — uncurated design</span>`}
+                ${(result.flagged || []).map(f => html`<span key=${f} class="pill warn">⚠ ${f}</span>`)}
+              </span>
+            </div>
+            <${Blueprint} md=${result.markdown} />
+          </section>` : null}
+
+        ${approved ? html`
+          <section class="panel" ref=${deployRef}>
+            <h2>4 · Deploy to Foundry portal</h2>
+            <p class="muted mb0" style=${{ marginTop: 0 }}>One click scaffolds real Foundry agents and runs
+              <code>azd up</code> on this machine — they land in <b>your</b> Azure AI Foundry portal
+              Playground. No copy-paste: you're already logged in via azd and the subscription is auto-detected.</p>
+
+            <div class="deploybar">
+              <div>
+                <label class="field-label">Region</label>
+                <${VscDropdown} value=${region} selectedOptions=${[region]}
+                  onOptionSelect=${(_, d) => setRegion(d.optionValue)} style=${{ minWidth: 160 }}>
+                  ${REGIONS.map(r => html`<${VscOption} key=${r} value=${r}>${r}<//>`)}
+                <//>
+              </div>
+              <${VscCheckbox} checked=${wireMcp}
+                onChange=${(_, d) => setWireMcp(!!d.checked)}
+                label="wire local governance MCP" />
+              <span class="go">
+                <${VscButton} appearance="primary" disabled=${deploying || (dDone && dOk)}
+                  onClick=${() => setConfirmOpen(true)}>
+                  ${deploying ? html`<span class="spin">↻</span> ${dryrun ? " Rehearsing…" : " Deploying…"}`
+                    : (dDone && dOk ? (dryrun ? "✓ Rehearsed" : "✓ Deployed")
+                    : "🚀 Deploy to Foundry portal now")}
+                <//>
+              </span>
+            </div>
+
+            ${confirmOpen ? html`
+              <div style=${{ margin: "10px 0" }}>
+                <${VscMessageBar} intent=${dryrun ? "warning" : "error"}>
+                  <${VscMessageBarBody}>
+                    <${VscMessageBarTitle}>${dryrun ? "Run the rehearsal?" : "Provision billable Azure resources?"}<//>
+                    ${dryrun
+                      ? " REHEARSAL mode simulates the deploy with no Azure resources and no cost."
+                      : " This runs azd up and provisions billable resources in your subscription."}
+                    <div class="row mt8">
+                      <${VscButton} appearance="primary" onClick=${runDeploy}>
+                        ${dryrun ? "Run rehearsal" : "Yes, deploy for real"}<//>
+                      <${VscButton} onClick=${() => setConfirmOpen(false)}>Cancel<//>
+                    </div>
+                  <//>
+                <//>
+              </div>`
+              : html`
+              <div style=${{ margin: "8px 0" }}>
+                <${VscMessageBar} intent="warning">
+                  <${VscMessageBarBody}><${VscMessageBarTitle}>Heads-up.<//>
+                    This runs <code>azd up</code> and provisions <b>billable</b> Azure resources in your
+                    subscription. One click does the whole thing.<//>
+                <//>
+              </div>`}
+
+            ${deployStarted ? html`
+              <${VscDivider} />
+              ${dryrun ? html`
+                <div style=${{ margin: "10px 0" }}><${VscMessageBar} intent="warning">
+                  <${VscMessageBarBody}>Rehearsal mode — simulated deploy, no Azure resources created.
+                    Restart the app without <code>BLUEPRINT_DEPLOY_DRYRUN</code> for a real deploy.<//>
+                <//></div>` : null}
+              <div class="phase">
+                ${!dDone ? html`<span class="spin">↻</span>` : null}
+                ${phase}${!dDone ? " …" : ""}
+              </div>
+              <div class="console" ref=${consoleRef}>
+                ${lines.map((l, i) => html`<div key=${i} class="cline">${l}</div>`)}
+              </div>
+              ${dDone && dOk ? html`
+                <${VscMessageBar} intent=${dryrun ? "warning" : "success"}>
+                  <${VscMessageBarBody}>
+                    ${dryrun
+                      ? html`<${VscMessageBarTitle}>Rehearsal complete.<//> No real resources created. In a real run your agents would be live at <a href=${portalUrl} target="_blank" rel="noreferrer">${portalUrl}</a>.`
+                      : html`<${VscMessageBarTitle}>Live in your Foundry portal.<//> Open the Playground → <a href=${portalUrl} target="_blank" rel="noreferrer">${portalUrl}</a>`}
+                  <//>
+                <//>` : null}
+              ${dDone && !dOk ? html`
+                <${VscMessageBar} intent="error">
+                  <${VscMessageBarBody}>⚠️ ${dErr || "Deploy failed — see the console above."}
+                    <div class="row mt8">
+                      <${VscButton} onClick=${() => setConfirmOpen(true)}>↻ Retry deploy<//>
+                    </div>
+                  <//>
+                <//>` : null}` : null}
+          </section>` : null}
+
+      </div></div>
+    </div>
+  <//>`;
 }
-function resetDeployControls(label){
-  const btn=document.getElementById("deployBtn");
-  btn.disabled=false; btn.textContent=label;
-  document.getElementById("region").disabled=false; document.getElementById("wireMcp").disabled=false;
-}
-function failDeploy(msg){
-  const out=document.getElementById("deployOut"); out.classList.remove("hidden");
-  resetDeployControls("↻ Retry deploy");
-  const done=document.getElementById("deployDone");
-  if(done) done.innerHTML=`<div class="banner warn" style="margin-top:12px">⚠️ ${msg}</div>`;
-  else out.innerHTML=`<div class="banner warn">⚠️ ${msg}</div>`;
-}
-function download(){
-  if(!RESULT) return;
-  const blob=new Blob([JSON.stringify(RESULT.blueprint,null,2)],{type:"application/json"});
-  const a=document.createElement("a"); a.href=URL.createObjectURL(blob);
-  a.download=(RESULT.blueprint.meta.id||"blueprint")+".blueprint.json"; a.click();
-}
+
+createRoot(document.getElementById("root")).render(html`<${App} />`);
 </script>
 </body>
 </html>

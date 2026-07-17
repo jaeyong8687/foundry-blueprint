@@ -77,9 +77,11 @@ _SYSTEM = (
     "2. For any slot you are NOT certain about, ASK — but lead with your best-guess value as the "
     "first, recommended choice so the user just confirms or corrects it. This guess-and-react keeps "
     "it fast and correctable. Never re-ask a slot that is already filled or confidently inferred.\n"
-    "3. Ask exactly ONE question at a time, in warm natural language that refers to their specific "
-    "situation. Do not sound like a form. You may briefly note a tradeoff or implication before "
-    "asking (reverse-question), but keep it tight.\n"
+    "3. Keep every question CRISP: one short question, ideally under 12 words, a single line. Do NOT "
+    "restate their situation, do NOT enumerate the options inside the question (the choices show "
+    "them), and drop filler openers like 'Given that…', 'Since…', 'Could you tell me…'. Plain and "
+    "direct. GOOD: 'How sensitive is the data it touches?'  BAD: 'Considering the invoices, how "
+    "sensitive is the data the chatbot will handle — is it personal, internal, or public?'\n"
     "4. Target the most design-critical UNFILLED slot next (autonomy, stakes, reversibility and data "
     "sensitivity usually matter earliest).\n"
     "5. `choices` must offer 2-4 of that slot's allowed values, reworded to fit the user's context, "
@@ -90,9 +92,9 @@ _SYSTEM = (
     "7. When every slot is filled or you can design confidently, set `next_axis` to null, `question` "
     "to \"\", and `choices` to []. Prefer finishing over asking low-value questions.\n"
     "8. Output STRICT JSON ONLY (no markdown, no prose outside the JSON) with keys: extracted "
-    "(object), reply (string, a short friendly acknowledgement of their last answer — empty on the "
-    "first turn), next_axis (string slot key or null), question (string), choices (array of "
-    "{value,label})."
+    "(object), reply (string: at most one short clause acknowledging their last answer — under ~10 "
+    "words, empty on the first turn or when nothing needs saying), next_axis (string slot key or "
+    "null), question (string), choices (array of {value,label})."
 )
 
 

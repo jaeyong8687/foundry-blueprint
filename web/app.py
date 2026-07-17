@@ -18,9 +18,10 @@ import time
 import uuid
 from pathlib import Path
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, request
 
 SKILL = Path(__file__).resolve().parent.parent
+TEMPLATES = SKILL / "web" / "templates"
 sys.path.insert(0, str(SKILL / "web"))
 sys.path.insert(0, str(SKILL / "blueprint"))
 sys.path.insert(0, str(SKILL / "scripts"))
@@ -45,7 +46,10 @@ GOV_MCP = SKILL / "scripts" / "governance_mcp.py"
 
 @app.get("/")
 def index():
-    return render_template("index.html")
+    # The frontend is a self-contained ESM/React SPA (vsc-ui-react). Serve it verbatim rather than
+    # through Jinja, whose {{ }} / ${{ }} delimiters collide with the htm template syntax.
+    html = (TEMPLATES / "index.html").read_text(encoding="utf-8")
+    return html, 200, {"Content-Type": "text/html; charset=utf-8"}
 
 
 @app.get("/api/questions")

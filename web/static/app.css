@@ -1,0 +1,126 @@
+/* Layout + non-interactive visuals for the Blueprint app. The interactive controls come from
+   vsc-ui-react (VS Code styled Fluent components); this file only lays out the editor-like shell,
+   the markdown render, the deploy console and a few status pills — all keyed off --vscode-* vars
+   from vscode-theme.css so the whole page reads as one VS Code surface. */
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--vscode-editor-background);
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-font-family);
+  font-size: 13px;
+  line-height: 1.5;
+}
+a { color: var(--vscode-textLink-foreground); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+/* ---- editor shell ---- */
+.app { min-height: 100vh; display: flex; flex-direction: column; }
+.titlebar {
+  display: flex; align-items: center; gap: 12px; padding: 7px 16px;
+  background: var(--vscode-titleBar-activeBackground);
+  color: var(--vscode-titleBar-activeForeground);
+  border-bottom: 1px solid var(--vscode-panel-border);
+  user-select: none;
+}
+.titlebar .logo { font-weight: 600; display: flex; align-items: center; gap: 7px; }
+.titlebar .sub { color: var(--vscode-descriptionForeground); font-size: 12px; }
+.titlebar .spacer { margin-left: auto; }
+.titlebar .badges { display: flex; align-items: center; gap: 8px; }
+.tabsrow {
+  background: var(--vscode-editorGroupHeader-tabsBackground);
+  border-bottom: 1px solid var(--vscode-panel-border);
+  padding: 2px 10px 0;
+}
+.work { flex: 1; overflow: auto; }
+.wrap { max-width: 940px; margin: 0 auto; padding: 22px 20px 96px; }
+
+/* ---- panels ---- */
+.panel {
+  background: var(--vscode-editorWidget-background);
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 6px; padding: 18px 20px; margin-bottom: 16px;
+}
+.panel h2 {
+  font-size: 11px; text-transform: uppercase; letter-spacing: .06em; font-weight: 700;
+  color: var(--vscode-descriptionForeground); margin: 0 0 12px;
+}
+.muted { color: var(--vscode-descriptionForeground); }
+.row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.spacer { margin-left: auto; }
+.mt12 { margin-top: 12px; } .mt8 { margin-top: 8px; } .mb0 { margin-bottom: 0; }
+
+/* ---- interview ---- */
+.qhead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.qaxis { color: var(--vscode-descriptionForeground); font-size: 12px; text-transform: capitalize; }
+.qstep { color: var(--vscode-descriptionForeground); font-size: 12px; font-variant-numeric: tabular-nums; }
+.qtext { font-size: 17px; font-weight: 600; margin: 4px 0 12px; color: var(--vscode-foreground); }
+.qreply {
+  background: var(--vscode-textCodeBlock-background);
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 6px; padding: 8px 12px; margin: 2px 0 12px;
+  color: var(--vscode-foreground); font-size: 13px;
+}
+.choices { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 14px; }
+.choices button { justify-content: flex-start; text-align: left; width: 100%; }
+.choicewrap { display: flex; align-items: center; gap: 8px; }
+.choicewrap .rec { flex-shrink: 0; }
+.freeform { display: flex; gap: 8px; margin-top: 4px; align-items: center; }
+.freeform > :first-child { flex: 1; }
+.progress {
+  height: 3px; background: rgba(128,128,128,.22); border-radius: 3px; overflow: hidden; margin-top: 16px;
+}
+.progress > i {
+  display: block; height: 100%; width: 100%; transform-origin: left; transform: scaleX(0);
+  background: var(--vscode-progressBar-background); transition: transform .25s ease;
+}
+.thinking { color: var(--vscode-descriptionForeground); font-style: italic; padding: 6px 0; display: flex; align-items: center; gap: 8px; }
+.spin { display: inline-block; animation: sp 1s linear infinite; }
+@keyframes sp { to { transform: rotate(360deg); } }
+
+/* ---- coverage pills ---- */
+.pills { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pill {
+  font-size: 11px; padding: 2px 9px; border-radius: 999px;
+  border: 1px solid var(--vscode-panel-border); color: var(--vscode-descriptionForeground);
+}
+.pill.ok { border-color: var(--vscode-testing-iconPassed); color: var(--vscode-testing-iconPassed); }
+.pill.warn { border-color: var(--vscode-editorWarning-foreground); color: var(--vscode-editorWarning-foreground); }
+
+/* ---- blueprint markdown ---- */
+.md {
+  background: var(--vscode-editor-background); border: 1px solid var(--vscode-panel-border);
+  border-radius: 6px; padding: 6px 24px 24px;
+}
+.md h1 { font-size: 22px; border-bottom: 1px solid var(--vscode-panel-border); padding-bottom: 8px; }
+.md h2 { font-size: 17px; margin-top: 24px; }
+.md h3 { font-size: 15px; }
+.md table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 12.5px; }
+.md th, .md td { border: 1px solid var(--vscode-panel-border); padding: 6px 9px; text-align: left; vertical-align: top; }
+.md th { background: var(--vscode-editorWidget-background); }
+.md code {
+  background: var(--vscode-textCodeBlock-background); padding: 1px 5px; border-radius: 4px;
+  font-family: var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px;
+}
+.md pre { background: var(--vscode-textCodeBlock-background); padding: 12px; border-radius: 6px; overflow: auto; }
+.md pre code { background: none; padding: 0; }
+.md blockquote {
+  border-left: 3px solid var(--vscode-editorWarning-foreground); margin: 10px 0; padding: 5px 12px;
+  color: var(--vscode-descriptionForeground);
+}
+.md .mermaid { background: #fff; border-radius: 6px; padding: 12px; margin: 12px 0; text-align: center; }
+
+/* ---- deploy ---- */
+.deploybar { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin: 14px 0 6px; }
+.deploybar .go { margin-left: auto; }
+.field-label { display: block; font-size: 12px; color: var(--vscode-descriptionForeground); margin-bottom: 4px; }
+.phase { font-size: 12px; color: var(--vscode-descriptionForeground); margin: 10px 0 2px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.console {
+  background: var(--vscode-terminal-background); border: 1px solid var(--vscode-panel-border);
+  border-radius: 6px; padding: 10px 12px;
+  font-family: var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px; line-height: 1.5; color: var(--vscode-terminal-foreground);
+  max-height: 340px; overflow: auto; margin: 10px 0; white-space: pre-wrap; word-break: break-word;
+}
+.console .cline:first-child { margin-top: 0; }
