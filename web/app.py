@@ -1,15 +1,20 @@
 """Blueprint web MVP — Flask backend.
 
 Serves the collaborative flow: intent -> guess-and-react interview (one question at a time) ->
-deterministic match + compose + validate + render -> a reviewable BLUEPRINT.md in the browser.
-Reuses the skill's proven assets (pattern matcher, schema validator, renderer). No LLM, no Azure.
+deterministic match + compose + validate + render -> a reviewable BLUEPRINT.md -> Approve ->
+one-click deploy that actually runs `azd up` on this machine and streams progress to the browser.
+Reuses the skill's proven assets (pattern matcher, schema validator, renderer, scaffolder).
 
 Run:  python app.py   (then open http://127.0.0.1:5001)
 """
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -27,6 +32,8 @@ from questions import QUESTIONS, AXES, EXTRA_KEYS, BY_AXIS  # noqa: E402
 
 app = Flask(__name__)
 SESSIONS = {}  # sid -> {"intent": str, "answers": {axis: value}, "blueprint": dict}
+DEPLOYS = {}   # sid -> {"lines": [...], "phase": str, "done": bool, "ok": bool, "url": str|None, "error": str|None}
+_DLOCK = threading.Lock()
 OUT = SKILL / "out" / "web"  # per-session approved blueprint + scaffold (gitignored under /out/)
 SCAFFOLD = SKILL / "scripts" / "blueprint_to_scaffold.py"
 GOV_MCP = SKILL / "scripts" / "governance_mcp.py"
@@ -112,20 +119,143 @@ def approve():
                     "saved": str(bp_path.relative_to(SKILL))})
 
 
+_URL_RE = re.compile(r"https://[^\s\"'<>)]+")
+
+
+def _dlog(sid, line):
+    with _DLOCK:
+        d = DEPLOYS.get(sid)
+        if d is not None:
+            d["lines"].append(line)
+            for m in _URL_RE.findall(line):
+                if "ai.azure.com" in m or "portal.azure.com" in m:
+                    d["url"] = m.rstrip(".,)")
+
+
+def _dset(sid, **kw):
+    with _DLOCK:
+        d = DEPLOYS.get(sid)
+        if d is not None:
+            d.update(kw)
+
+
+def _stream(sid, cmd, cwd=None, env=None):
+    """Run a command, streaming each stdout line into the deploy log. Returns the exit code."""
+    _dlog(sid, "$ " + " ".join(cmd))
+    try:
+        p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, bufsize=1)
+    except FileNotFoundError:
+        _dlog(sid, f"✗ command not found: {cmd[0]}")
+        return 127
+    for line in p.stdout:
+        _dlog(sid, line.rstrip("\n"))
+    p.wait()
+    return p.returncode
+
+
+def _run_deploy(sid, scaffold, bp_path, subscription, location, wire_mcp):
+    """Background orchestration: extension -> auth check -> env -> (optional governance) -> azd up.
+    Runs on the user's own machine with their azd login, so `azd up` provisions into THEIR
+    subscription. Streams every line so the browser shows a live console."""
+    env = os.environ.copy()
+    try:
+        # Safety/test switch: BLUEPRINT_DEPLOY_DRYRUN simulates the azd interaction end-to-end
+        # (no Azure calls, no cost) so the flow can be exercised without provisioning. Off by
+        # default — a normal click runs the real `azd up`.
+        if os.environ.get("BLUEPRINT_DEPLOY_DRYRUN"):
+            for phase, msgs in [
+                ("Checking azd extension", ["● azure.ai.agents extension already installed"]),
+                ("Checking Azure login", ["● Logged in to Azure as you@example.com"]),
+                ("Preparing environment", [f"$ azd env new blueprint-{sid[:6]} --subscription … --location {location} --no-prompt"]),
+                ("Provisioning + deploying (azd up)", ["$ azd up --no-prompt", "Packaging services (agents)…",
+                 "Provisioning Azure resources…", "Deploying services (agent)…",
+                 "SUCCESS: Your up workflow to provision and deploy to Azure completed."]),
+            ]:
+                _dset(sid, phase=phase)
+                for m in msgs:
+                    time.sleep(0.25)
+                    _dlog(sid, m)
+            _dlog(sid, "View your agents: https://ai.azure.com/build/playground")
+            _dset(sid, phase="Done", done=True, ok=True)
+            _dlog(sid, "✓ [dry-run] Deploy simulated — set BLUEPRINT_DEPLOY_DRYRUN=0 for a real deploy.")
+            return
+
+        # 1. Ensure the Foundry agents extension is present (idempotent, non-billable).
+        _dset(sid, phase="Checking azd extension")
+        lst = subprocess.run(["azd", "extension", "list"], capture_output=True, text=True)
+        if "azure.ai.agents" not in (lst.stdout or "") or "Not installed" in \
+           "\n".join(l for l in (lst.stdout or "").splitlines() if "azure.ai.agents" in l):
+            _stream(sid, ["azd", "extension", "install", "azure.ai.agents"])
+        else:
+            _dlog(sid, "● azure.ai.agents extension already installed")
+
+        # 2. Confirm azd login (no interactive prompt if already authenticated).
+        _dset(sid, phase="Checking Azure login")
+        chk = subprocess.run(["azd", "auth", "login", "--check-status"], capture_output=True, text=True)
+        if chk.returncode != 0:
+            _dlog(sid, "● Not logged in — opening browser for `azd auth login` …")
+            rc = _stream(sid, ["azd", "auth", "login"])
+            if rc != 0:
+                _dset(sid, done=True, ok=False, error="Azure login failed or was cancelled.")
+                return
+        else:
+            _dlog(sid, "● " + (chk.stdout or "Logged in to Azure").splitlines()[0])
+
+        # 3. Named environment carrying subscription + location so `azd up` never prompts.
+        _dset(sid, phase="Preparing environment")
+        envname = "blueprint-" + sid[:6]
+        rc = _stream(sid, ["azd", "env", "new", envname, "--subscription", subscription,
+                           "--location", location, "--no-prompt"], cwd=str(scaffold))
+        if rc != 0:  # already exists on a re-run -> select it and make sure values are set
+            _stream(sid, ["azd", "env", "select", envname], cwd=str(scaffold))
+            _stream(sid, ["azd", "env", "set", "AZURE_SUBSCRIPTION_ID", subscription], cwd=str(scaffold))
+            _stream(sid, ["azd", "env", "set", "AZURE_LOCATION", location], cwd=str(scaffold))
+
+        # 3b. Optional: start the local governance MCP and wire it in. Off by default because a
+        #     cloud-hosted agent cannot reach 127.0.0.1 — only useful for a local agent run.
+        if wire_mcp:
+            _dset(sid, phase="Starting governance backend")
+            gov = subprocess.Popen(["python3", str(GOV_MCP), str(bp_path), "--host", "127.0.0.1",
+                                    "--port", "8099"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            DEPLOYS[sid]["gov_pid"] = gov.pid
+            _stream(sid, ["azd", "env", "set", "BLUEPRINT_MCP_URL", "http://127.0.0.1:8099/mcp"],
+                    cwd=str(scaffold))
+            _dlog(sid, "⚠ governance MCP is on localhost — reachable only from a local agent run, "
+                       "not from the cloud-hosted portal agent.")
+
+        # 4. The real provision + deploy. Minutes; streamed line by line.
+        _dset(sid, phase="Provisioning + deploying (azd up)")
+        _dlog(sid, "● Running `azd up` — this provisions billable resources in your subscription …")
+        rc = _stream(sid, ["azd", "up", "--no-prompt"], cwd=str(scaffold), env=env)
+        if rc != 0:
+            _dset(sid, done=True, ok=False, error="`azd up` failed — see the log above.")
+            return
+        _dset(sid, phase="Done", done=True, ok=True)
+        _dlog(sid, "✓ Deploy complete. Your agents are live in the Foundry portal Playground.")
+    except Exception as e:  # noqa: BLE001 — surface any orchestration error to the UI
+        _dset(sid, done=True, ok=False, error=f"{type(e).__name__}: {e}")
+
+
 @app.post("/api/deploy")
 def deploy():
-    """Turn the *approved* blueprint into a deployable azd project (real scaffold, runs here),
-    then hand back the exact commands to push it into the user's own Foundry portal. We never
-    run `azd up` ourselves: it provisions billable Azure resources under the user's subscription
-    and needs their interactive login — that stays a deliberate, user-initiated step."""
-    sid = (request.json or {}).get("sid")
+    """One-click deploy: scaffold the approved blueprint, then actually run `azd up` on this
+    machine (streamed) so the agents land in the user's real Foundry portal. Gated on approval."""
+    body = request.json or {}
+    sid = body.get("sid")
+    location = (body.get("location") or "eastus2").strip()
+    wire_mcp = bool(body.get("wire_mcp"))
     s = SESSIONS.get(sid)
     if not s or "blueprint" not in s:
         return jsonify({"error": "Session expired — start over."}), 400
     bp = s["blueprint"]
     if bp.get("meta", {}).get("status") != "approved":
         return jsonify({"error": "Approve the blueprint first — deploy is gated on approval."}), 409
+    with _DLOCK:
+        if sid in DEPLOYS and not DEPLOYS[sid]["done"]:
+            return jsonify({"ok": True, "started": True, "already": True})
 
+    # Scaffold (fast, synchronous) so we can show the package immediately.
     outdir = OUT / sid
     outdir.mkdir(parents=True, exist_ok=True)
     bp_path = outdir / f"{bp['meta']['id']}.blueprint.json"
@@ -140,32 +270,45 @@ def deploy():
         return jsonify({"error": "Scaffold generation failed.", "detail": (r.stderr or "")[-800:]}), 500
     tree = sorted(str(p.relative_to(scaffold)) for p in scaffold.rglob("*")
                   if p.is_file() and "__pycache__" not in p.parts)
-
-    # Non-mutating readiness probe so the handoff is concrete, not a wall of static text.
-    azd = shutil.which("azd")
-    azd_ver = ""
-    if azd:
-        v = subprocess.run([azd, "version"], capture_output=True, text=True)
-        if v.returncode == 0 and v.stdout:
-            azd_ver = v.stdout.splitlines()[0]
     agents = [m["foundry_agent_name"] for m in bp["deployment"]["foundry"]["agent_mapping"]]
-    return jsonify({
-        "ok": True,
-        "scaffold_dir": str(scaffold),
-        "tree": tree,
-        "agents": agents,
-        "azd": {"present": bool(azd), "version": azd_ver},
-        "commands": {
-            "governance": [f"python3 {GOV_MCP} {bp_path} --host 127.0.0.1 --port 8099"],
-            "deploy": [
-                f"cd {scaffold}",
-                "azd extension install azure.ai.agents",
-                "azd auth login",
-                "azd env new blueprint-demo",
-                "BLUEPRINT_MCP_URL=http://127.0.0.1:8099/mcp azd up",
-            ],
-        },
-    })
+
+    # Auto-detect the target subscription so the user doesn't have to supply one.
+    sub = subprocess.run(["az", "account", "show", "--query", "id", "-o", "tsv"],
+                         capture_output=True, text=True)
+    subscription = (sub.stdout or "").strip()
+    if not subscription:
+        return jsonify({"error": "Could not detect an Azure subscription. Run `az login` (or "
+                                 "`azd auth login`) in a terminal first."}), 409
+
+    with _DLOCK:
+        DEPLOYS[sid] = {"lines": [], "phase": "Starting", "done": False, "ok": False,
+                        "url": None, "error": None}
+    _dlog(sid, f"● Deployment package generated — {len(agents)} agent(s): {', '.join(agents)}")
+    _dlog(sid, f"● Target subscription {subscription} · location {location}")
+    threading.Thread(target=_run_deploy,
+                     args=(sid, scaffold, bp_path, subscription, location, wire_mcp),
+                     daemon=True).start()
+    return jsonify({"ok": True, "started": True, "scaffold_dir": str(scaffold), "tree": tree,
+                    "agents": agents, "subscription": subscription, "location": location,
+                    "dryrun": bool(os.environ.get("BLUEPRINT_DEPLOY_DRYRUN"))})
+
+
+@app.get("/api/config")
+def config():
+    return jsonify({"dryrun": bool(os.environ.get("BLUEPRINT_DEPLOY_DRYRUN"))})
+
+
+@app.get("/api/deploy/status")
+def deploy_status():
+    sid = request.args.get("sid")
+    since = int(request.args.get("since", 0))
+    with _DLOCK:
+        d = DEPLOYS.get(sid)
+        if not d:
+            return jsonify({"error": "no deploy for this session"}), 404
+        lines = d["lines"][since:]
+        return jsonify({"phase": d["phase"], "lines": lines, "next": len(d["lines"]),
+                        "done": d["done"], "ok": d["ok"], "url": d["url"], "error": d["error"]})
 
 
 if __name__ == "__main__":

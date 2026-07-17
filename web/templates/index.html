@@ -71,6 +71,18 @@
              font-size:13px; margin:14px 0 0; }
   .redline b { color:var(--danger); }
   .ready { display:inline-flex; align-items:center; gap:7px; font-size:13px; margin:6px 0; }
+  .deploybar { display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin:14px 0 4px; }
+  .deploybar label { font-size:13px; color:var(--muted); display:inline-flex; align-items:center; gap:7px; }
+  .deploybar select { background:#0d1117; color:var(--fg); border:1px solid var(--border); border-radius:7px; padding:7px 9px; font:inherit; }
+  .deploybar .chk { cursor:pointer; }
+  .deploybar .go { margin-left:auto; }
+  .console { background:#010409; border:1px solid var(--border); border-radius:8px; padding:12px 14px;
+             font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; line-height:1.5;
+             color:#c9d1d9; max-height:340px; overflow-y:auto; margin:10px 0; white-space:pre-wrap; word-break:break-word; }
+  .cline { white-space:pre-wrap; }
+  .cline:first-child { margin-top:0; }
+  .spin { display:inline-block; animation:sp 1s linear infinite; }
+  @keyframes sp { to { transform:rotate(360deg); } }
 </style>
 </head>
 <body>
@@ -116,17 +128,32 @@
   <!-- Step 4: deploy (revealed only after approval) -->
   <section id="deployCard" class="card hidden">
     <h2>4 · Deploy to Foundry portal</h2>
-    <p class="muted" style="margin-top:0">Approved. Turn this design into real, deployable Foundry
-      agents and push them into <b>your</b> Azure AI Foundry portal, where they show up in the
-      Playground. Governance from the blueprint runs as a live MCP tool the agents call.</p>
-    <div style="margin:14px 0"><button class="go" id="deployBtn" onclick="deploy()">🚀 Generate deployment package →</button></div>
+    <p class="muted" style="margin-top:0">Approved. One click scaffolds real Foundry agents and runs
+      <code>azd up</code> on this machine — they land in <b>your</b> Azure AI Foundry portal
+      Playground. No copy-paste: you're already logged in via azd and the subscription is auto-detected.</p>
+    <div class="deploybar">
+      <label>Region
+        <select id="region">
+          <option value="eastus2">eastus2</option>
+          <option value="westus">westus</option>
+          <option value="swedencentral">swedencentral</option>
+          <option value="eastus">eastus</option>
+          <option value="westus3">westus3</option>
+        </select>
+      </label>
+      <label class="chk" title="A cloud agent can't reach 127.0.0.1 — only useful for a local run."><input type="checkbox" id="wireMcp"> wire local governance MCP</label>
+      <button class="go" id="deployBtn" onclick="deploy()">🚀 Deploy to Foundry portal now</button>
+    </div>
+    <div class="redline"><b>Heads-up:</b> this runs <code>azd up</code> and provisions
+      <b>billable</b> Azure resources in your subscription. One click does the whole thing.</div>
     <div id="deployOut" class="hidden"></div>
   </section>
 
 </main>
 <script>
 mermaid.initialize({ startOnLoad:false, theme:"default", securityLevel:"loose" });
-let SID=null, RESULT=null;
+let SID=null, RESULT=null, DRYRUN=false;
+fetch("/api/config").then(r=>r.json()).then(c=>{ DRYRUN=!!c.dryrun; }).catch(()=>{});
 
 async function post(url, body){
   const r = await fetch(url, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
@@ -215,55 +242,66 @@ async function approve(){
   const dc=document.getElementById("deployCard"); dc.classList.remove("hidden");
   dc.scrollIntoView({behavior:"smooth", block:"start"});
 }
-function cmdBlock(lines){
-  // render a copy-able command block; first token of each line dimmed if it's a comment
-  const esc = s => s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
-  const text = lines.join("\n");
-  const html = lines.map(l => l.startsWith("#") ? `<span class="c">${esc(l)}</span>` : esc(l)).join("\n");
-  const id = "cmd"+Math.random().toString(36).slice(2,8);
-  return `<div class="cmd"><button class="copy" onclick="copyCmd('${id}')">copy</button><code id="${id}" data-raw="${esc(text).replace(/"/g,'&quot;')}">${html}</code></div>`;
-}
-function copyCmd(id){
-  const el=document.getElementById(id); if(!el) return;
-  navigator.clipboard.writeText(el.getAttribute("data-raw").replace(/&quot;/g,'"').replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">"));
-  const btn=el.parentElement.querySelector(".copy"); const t=btn.textContent; btn.textContent="copied ✓";
-  setTimeout(()=>btn.textContent=t, 1200);
-}
 async function deploy(){
-  const btn=document.getElementById("deployBtn"); btn.disabled=true; btn.textContent="Generating…";
-  const d = await post("/api/deploy", {sid:SID});
+  const warn = DRYRUN
+    ? "REHEARSAL mode (BLUEPRINT_DEPLOY_DRYRUN) — this simulates the deploy with NO Azure resources and NO cost.\n\nRun the rehearsal?"
+    : "This runs `azd up` and provisions BILLABLE Azure resources in your subscription.\n\nContinue with a real deploy to your Foundry portal?";
+  if(!confirm(warn)) return;
+  const btn=document.getElementById("deployBtn");
+  const region=document.getElementById("region"), wire=document.getElementById("wireMcp");
+  btn.disabled=true; btn.innerHTML='<span class="spin">↻</span> '+(DRYRUN?"Rehearsing…":"Deploying…");
+  region.disabled=true; wire.disabled=true;
   const out=document.getElementById("deployOut"); out.classList.remove("hidden");
-  if(d.error){
-    btn.disabled=false; btn.textContent="🚀 Generate deployment package →";
-    out.innerHTML=`<div class="banner warn">⚠️ ${d.error}${d.detail?"<br><code>"+d.detail+"</code>":""}</div>`;
-    return;
+  out.innerHTML = (DRYRUN?`<div class="banner warn" style="margin:0 0 10px">↻ <b>Rehearsal mode</b> — simulated deploy, no Azure resources created. Restart the app without <code>BLUEPRINT_DEPLOY_DRYRUN</code> for a real deploy.</div>`:``)
+                + `<div class="step-title" id="phase">Starting…</div>`
+                + `<div class="console" id="console"></div><div id="deployDone"></div>`;
+  const d = await post("/api/deploy", {sid:SID, location:region.value, wire_mcp:wire.checked});
+  if(d.error){ failDeploy(d.error); return; }
+  DRYRUN = !!d.dryrun;
+  poll(0);
+}
+function appendLines(lines){
+  const c=document.getElementById("console"); if(!c) return;
+  lines.forEach(l=>{ const div=document.createElement("div"); div.className="cline"; div.textContent=l; c.appendChild(div); });
+  c.scrollTop=c.scrollHeight;
+}
+async function poll(since){
+  let d;
+  try { d = await (await fetch("/api/deploy/status?sid="+SID+"&since="+since)).json(); }
+  catch(e){ setTimeout(()=>poll(since), 1600); return; }
+  if(d.error && d.done===undefined){ failDeploy(d.error); return; }
+  if(d.lines && d.lines.length) appendLines(d.lines);
+  const ph=document.getElementById("phase");
+  if(ph) ph.innerHTML = d.done ? d.phase : `<span class="spin">↻</span> ${d.phase} …`;
+  if(d.done){ finishDeploy(d); return; }
+  setTimeout(()=>poll(d.next), 1400);
+}
+function finishDeploy(d){
+  const btn=document.getElementById("deployBtn");
+  const done=document.getElementById("deployDone");
+  if(d.ok){
+    btn.textContent = DRYRUN ? "✓ Rehearsed" : "✓ Deployed";
+    const link = d.url ? `<a href="${d.url}" target="_blank">${d.url}</a>`
+                       : `<a href="https://ai.azure.com" target="_blank">ai.azure.com</a>`;
+    done.innerHTML = DRYRUN
+      ? `<div class="banner warn" style="margin-top:12px">✓ <b>Rehearsal complete</b> — no real resources created. In a real run your agents would be live at ${link}.</div>`
+      : `<div class="banner ok" style="margin-top:12px">✓ <b>Live in your Foundry portal.</b> Open the Playground → ${link}</div>`;
+  } else {
+    resetDeployControls("↻ Retry deploy");
+    done.innerHTML=`<div class="banner warn" style="margin-top:12px">⚠️ ${d.error||"Deploy failed — see the console above."}</div>`;
   }
-  btn.textContent="✓ Package generated";
-  const tree = d.tree.map(f=>{
-    const parts=f.split("/"); const name=parts.pop();
-    return "  ".repeat(parts.length) + (name.endsWith(".py")||name==="azure.yaml"?`<b>${f}</b>`:f);
-  }).join("\n");
-  const azd = d.azd.present
-    ? `<span class="ready"><span class="pill ok">✓ ${d.azd.version||"azd detected"}</span> ready on this machine</span>`
-    : `<span class="ready"><span class="pill warn">azd not found</span> install the Azure Developer CLI first</span>`;
-  out.innerHTML = `
-    <div class="banner ok">✓ <b>Deployment package generated</b> — ${d.agents.length} hosted agent(s):
-      ${d.agents.map(a=>`<span class="pill ok">${a}</span>`).join(" ")}</div>
-    <div class="step-title">GENERATED azd PROJECT · <code>${d.scaffold_dir}</code></div>
-    <div class="filetree">${tree}</div>
-
-    <div class="step-title">A · START THE GOVERNANCE BACKEND (your machine — the tool your agents call)</div>
-    ${cmdBlock(d.commands.governance)}
-
-    <div class="step-title">B · PUSH TO YOUR FOUNDRY PORTAL &nbsp; ${azd}</div>
-    ${cmdBlock(d.commands.deploy)}
-    <p class="muted" style="font-size:13px">On success <code>azd up</code> prints your live Playground URL
-      (<code>ai.azure.com</code>) — your agents appear there and call the governance tool above.</p>
-
-    <div class="redline"><b>Why this last step is yours to run:</b> <code>azd up</code> provisions
-      <b>billable</b> resources in <b>your</b> Azure subscription and needs your interactive
-      <code>azd auth login</code>. By design this app packages everything up to that line and hands
-      you the exact commands — it never spends against your account on its own.</div>`;
+}
+function resetDeployControls(label){
+  const btn=document.getElementById("deployBtn");
+  btn.disabled=false; btn.textContent=label;
+  document.getElementById("region").disabled=false; document.getElementById("wireMcp").disabled=false;
+}
+function failDeploy(msg){
+  const out=document.getElementById("deployOut"); out.classList.remove("hidden");
+  resetDeployControls("↻ Retry deploy");
+  const done=document.getElementById("deployDone");
+  if(done) done.innerHTML=`<div class="banner warn" style="margin-top:12px">⚠️ ${msg}</div>`;
+  else out.innerHTML=`<div class="banner warn">⚠️ ${msg}</div>`;
 }
 function download(){
   if(!RESULT) return;
