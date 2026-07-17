@@ -57,6 +57,20 @@
   .banner { padding:12px 16px; border-radius:9px; margin-bottom:16px; font-size:14px; }
   .banner.ok { background:#12261a; border:1px solid #238636; }
   .banner.warn { background:#1c1a12; border:1px solid #9e6a03; }
+  .step-title { font-size:13px; color:var(--muted); margin:18px 0 8px; font-weight:600; }
+  .filetree { background:#0d1117; border:1px solid var(--border); border-radius:8px; padding:12px 14px;
+              font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12.5px; color:var(--muted);
+              white-space:pre; overflow-x:auto; max-height:220px; }
+  .filetree b { color:var(--fg); font-weight:600; }
+  .cmd { position:relative; background:#0d1117; border:1px solid var(--border); border-radius:8px;
+         padding:12px 44px 12px 14px; margin:8px 0; font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+         font-size:12.5px; white-space:pre-wrap; word-break:break-all; }
+  .cmd .copy { position:absolute; top:8px; right:8px; padding:4px 9px; font-size:11px; border-radius:6px; }
+  .cmd .c { color:var(--muted); } .cmd .k { color:#3fb950; }
+  .redline { background:#1c1212; border:1px solid #6a1f1f; border-radius:8px; padding:12px 14px;
+             font-size:13px; margin:14px 0 0; }
+  .redline b { color:var(--danger); }
+  .ready { display:inline-flex; align-items:center; gap:7px; font-size:13px; margin:6px 0; }
 </style>
 </head>
 <body>
@@ -97,6 +111,16 @@
       <span id="coverage"></span>
     </div>
     <div class="md" id="md"></div>
+  </section>
+
+  <!-- Step 4: deploy (revealed only after approval) -->
+  <section id="deployCard" class="card hidden">
+    <h2>4 · Deploy to Foundry portal</h2>
+    <p class="muted" style="margin-top:0">Approved. Turn this design into real, deployable Foundry
+      agents and push them into <b>your</b> Azure AI Foundry portal, where they show up in the
+      Playground. Governance from the blueprint runs as a live MCP tool the agents call.</p>
+    <div style="margin:14px 0"><button class="go" id="deployBtn" onclick="deploy()">🚀 Generate deployment package →</button></div>
+    <div id="deployOut" class="hidden"></div>
   </section>
 
 </main>
@@ -176,14 +200,70 @@ function renderMarkdown(md){
   document.querySelectorAll(".md .mermaid").forEach((n,i)=> n.id="mmd"+i);
   mermaid.run({ querySelector:".md .mermaid" });
 }
-function approve(){
+async function approve(){
   if(!RESULT) return;
+  const d = await post("/api/approve", {sid:SID});
+  if(d.error){
+    const b=document.getElementById("banner"); b.className="banner warn";
+    b.innerHTML="⚠️ "+d.error+(d.errors?" "+JSON.stringify(d.errors):"");
+    return;
+  }
   RESULT.blueprint.meta.status="approved";
-  document.getElementById("approveBtn").textContent="✔ Approved";
-  document.getElementById("approveBtn").disabled=true;
+  const btn=document.getElementById("approveBtn"); btn.textContent="✔ Approved"; btn.disabled=true;
   const b=document.getElementById("banner"); b.className="banner ok";
-  b.innerHTML="✓ <b>Approved.</b> In the full skill this now scaffolds real Foundry resources "
-    +"(<code>azure.yaml</code> → <code>azd provision</code> → <code>azd deploy</code>) and enforces the design via a CI drift-check.";
+  b.innerHTML="✓ <b>Approved.</b> Saved to <code>"+d.saved+"</code>. Deployment is now unlocked below.";
+  const dc=document.getElementById("deployCard"); dc.classList.remove("hidden");
+  dc.scrollIntoView({behavior:"smooth", block:"start"});
+}
+function cmdBlock(lines){
+  // render a copy-able command block; first token of each line dimmed if it's a comment
+  const esc = s => s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  const text = lines.join("\n");
+  const html = lines.map(l => l.startsWith("#") ? `<span class="c">${esc(l)}</span>` : esc(l)).join("\n");
+  const id = "cmd"+Math.random().toString(36).slice(2,8);
+  return `<div class="cmd"><button class="copy" onclick="copyCmd('${id}')">copy</button><code id="${id}" data-raw="${esc(text).replace(/"/g,'&quot;')}">${html}</code></div>`;
+}
+function copyCmd(id){
+  const el=document.getElementById(id); if(!el) return;
+  navigator.clipboard.writeText(el.getAttribute("data-raw").replace(/&quot;/g,'"').replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">"));
+  const btn=el.parentElement.querySelector(".copy"); const t=btn.textContent; btn.textContent="copied ✓";
+  setTimeout(()=>btn.textContent=t, 1200);
+}
+async function deploy(){
+  const btn=document.getElementById("deployBtn"); btn.disabled=true; btn.textContent="Generating…";
+  const d = await post("/api/deploy", {sid:SID});
+  const out=document.getElementById("deployOut"); out.classList.remove("hidden");
+  if(d.error){
+    btn.disabled=false; btn.textContent="🚀 Generate deployment package →";
+    out.innerHTML=`<div class="banner warn">⚠️ ${d.error}${d.detail?"<br><code>"+d.detail+"</code>":""}</div>`;
+    return;
+  }
+  btn.textContent="✓ Package generated";
+  const tree = d.tree.map(f=>{
+    const parts=f.split("/"); const name=parts.pop();
+    return "  ".repeat(parts.length) + (name.endsWith(".py")||name==="azure.yaml"?`<b>${f}</b>`:f);
+  }).join("\n");
+  const azd = d.azd.present
+    ? `<span class="ready"><span class="pill ok">✓ ${d.azd.version||"azd detected"}</span> ready on this machine</span>`
+    : `<span class="ready"><span class="pill warn">azd not found</span> install the Azure Developer CLI first</span>`;
+  out.innerHTML = `
+    <div class="banner ok">✓ <b>Deployment package generated</b> — ${d.agents.length} hosted agent(s):
+      ${d.agents.map(a=>`<span class="pill ok">${a}</span>`).join(" ")}</div>
+    <div class="step-title">GENERATED azd PROJECT · <code>${d.scaffold_dir}</code></div>
+    <div class="filetree">${tree}</div>
+
+    <div class="step-title">A · START THE GOVERNANCE BACKEND (your machine — the tool your agents call)</div>
+    ${cmdBlock(d.commands.governance)}
+
+    <div class="step-title">B · PUSH TO YOUR FOUNDRY PORTAL &nbsp; ${azd}</div>
+    ${cmdBlock(d.commands.deploy)}
+    <p class="muted" style="font-size:13px">On success <code>azd up</code> prints your live Playground URL
+      (<code>ai.azure.com</code>) — your agents appear there and call the governance tool above.</p>
+
+    <div class="redline"><b>Why this last step is yours to run:</b> <code>azd up</code> provisions
+      <b>billable</b> resources in <b>your</b> Azure subscription and needs your interactive
+      <code>azd auth login</code>. By design this app packages everything up to that line and hands
+      you the exact commands — it never spends against your account on its own.</div>`;
 }
 function download(){
   if(!RESULT) return;
