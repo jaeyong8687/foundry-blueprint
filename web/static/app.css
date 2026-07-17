@@ -72,7 +72,6 @@ a:hover { text-decoration: underline; }
 
 /* ---------- panels ---------- */
 .panel {
-  background: var(--bp-raised);
   border-radius: var(--bp-r);
   padding: var(--bp-s6);
   margin-bottom: var(--bp-s5);
