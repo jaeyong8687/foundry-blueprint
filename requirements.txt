@@ -4,3 +4,5 @@ jsonschema>=4.0
 pyyaml>=6.0
 # Optional (only for the browser MVP in web/):
 #   flask>=3.0
+# Optional (only for the governance MCP backend in scripts/governance_mcp.py):
+#   mcp>=1.0
