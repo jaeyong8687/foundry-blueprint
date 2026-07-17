@@ -1,9 +1,12 @@
-"""Deterministic generate: intent + axes + matched curated patterns -> a VALID blueprint.json.
+"""Deterministic generate: intent + axes + matched curated patterns + enterprise answers -> a VALID
+blueprint.json.
 
 No LLM. This is the honest MVP skeleton: it composes the matched patterns' fragments (topology,
-gates, model tiering) with sensible seeded agents, and stays truthful about coverage gaps. A real
-deployment layers LLM judgment on top (richer agents, filled security/risks/nfr). The renderer's
-⚠️ warnings then show the architect exactly what still needs filling.
+gates, model tiering) with sensible seeded agents, threads the first-class enterprise answers
+(cost sensitivity -> per-agent model tiers + a budget constraint; model availability -> a constraint;
+data sourcing -> a data block), and stays truthful about coverage gaps. A real deployment layers LLM
+judgment on top (richer agents, filled security/risks/nfr). The renderer's ⚠️ warnings then show the
+architect exactly what still needs filling.
 """
 import json
 from pathlib import Path
@@ -37,13 +40,83 @@ def _has(matched, prefix):
     return any(p["id"].startswith(prefix) for p in matched)
 
 
-def compose(intent_text, axes, matched):
-    """Build a schema-valid blueprint.json from the intent, axes, and matched patterns."""
+# Per-agent model defaults by cost sensitivity (models.md: the cheapest model that clears each
+# workload's bar). `route` = router/classifier, `bulk` = routine/grounded specialists, `esc` =
+# hard-reasoning escalation. The router is kept cheaper than the specialists so the fleet is
+# actually differentiated (models.md rule #1) rather than one blanket model everywhere.
+COST_TIERS = {
+    "cheap":    {"route": "gpt-4.1-nano", "bulk": "gpt-4.1-nano", "esc": "gpt-4.1-mini"},
+    "balanced": {"route": "gpt-4.1-nano", "bulk": "gpt-4.1-mini", "esc": "gpt-4.1"},
+    "accuracy": {"route": "gpt-4.1-mini", "bulk": "gpt-4.1-mini", "esc": "gpt-4.1"},
+    "ceiling":  {"route": "gpt-4.1-nano", "bulk": "gpt-4.1-mini", "esc": "gpt-4.1"},
+}
+
+# Budget posture (-> an intent.constraints `budget` entry) per cost-sensitivity answer.
+_BUDGET = {
+    "cheap": "Cost-first: keep spend as low as possible, accepting some accuracy loss — routine work on the cheapest models, no premium tier.",
+    "balanced": "Balance cost and accuracy: cheap models for routine/volume work, a premium model only for the hard-reasoning minority.",
+    "accuracy": "Accuracy first, cost secondary: stronger models are allowed where they measurably improve outcomes.",
+    "ceiling": "Hard monthly cost ceiling — the design must fit a fixed budget envelope; confirm the number with finance and reflect it against the estimate.",
+}
+# Model-availability answer -> an intent.constraints entry (residency maps to data_residency).
+_MODEL_AVAIL = {
+    "standard": ("model_availability", "Standard Azure OpenAI (gpt-4.1 family) is available; the per-agent recommendations use it."),
+    "default": ("model_availability", "No stated model restriction — the per-agent models are recommended defaults to confirm at sign-off."),
+    "approved_only": ("model_availability", "Only specific approved models may be used — re-map each per-agent recommendation onto the allowed set before approval."),
+    "residency": ("data_residency", "Data-residency limits constrain usable regions/models — verify each recommended model is available in-region before approval."),
+}
+# Data-sourcing answer -> a `data` block (sources / stores / pipeline / lineage).
+_DATA = {
+    "kb": {
+        "sources": [{"name": "Existing docs / knowledge base", "kind": "document", "phase": "phase 1"}],
+        "stores": [{"name": "Azure AI Search index", "purpose": "RAG retrieval over existing docs/KB to ground answers."}],
+        "pipeline_stages": ["ingest input", "understand", "retrieve (RAG)", "act or answer", "log outcome"],
+        "lineage": "Input -> understand -> retrieve from the KB (RAG) -> answer/act -> log.",
+    },
+    "db": {
+        "sources": [{"name": "Application database / data lake", "kind": "structured", "phase": "phase 1"}],
+        "stores": [{"name": "Application DB / data lake", "purpose": "System-of-record data the agent reads and writes."}],
+        "pipeline_stages": ["ingest input", "understand", "query DB / data lake", "act or answer", "log outcome"],
+        "lineage": "Input -> understand -> query the database / data lake -> answer/act -> log.",
+    },
+    "api": {
+        "sources": [{"name": "External system (live API)", "kind": "api", "phase": "phase 1"}],
+        "pipeline_stages": ["ingest input", "understand", "call external API", "act or answer", "log outcome"],
+        "lineage": "Input -> understand -> call the external system's live API -> answer/act -> log.",
+    },
+    "none": {
+        "sources": [{"name": "Knowledge source (to be built)", "kind": "none", "phase": "phase 1"}],
+        "pipeline_stages": ["ingest input", "understand", "act or answer", "log outcome"],
+        "lineage": "Input -> understand -> answer/act -> log. (No grounding source yet — to be built.)",
+    },
+}
+
+
+def _constraints(cost_mode, model_avail):
+    """intent.constraints from the first-class budget + model-availability answers."""
+    out = []
+    if cost_mode in _BUDGET:
+        out.append({"kind": "budget", "statement": _BUDGET[cost_mode]})
+    if model_avail in _MODEL_AVAIL:
+        kind, statement = _MODEL_AVAIL[model_avail]
+        out.append({"kind": kind, "statement": statement})
+    return out
+
+
+def compose(intent_text, axes, matched, extras=None):
+    """Build a schema-valid blueprint.json from the intent, axes, matched patterns, and the
+    first-class enterprise answers (cost sensitivity / model availability / data sourcing)."""
+    extras = extras or {}
     ids = [p["id"] for p in matched]
     multi = axes.get("topic_breadth") == "multi"
     tiered = _has(matched, "MODEL-COST-TIER")
     hitl = _has(matched, "GATE-HITL")
-    bulk, esc = "gpt-4.1-mini", "gpt-4.1"
+    cost_mode = extras.get("cost_sensitivity", "balanced")
+    tiers = COST_TIERS.get(cost_mode, COST_TIERS["balanced"])
+    route, bulk, esc = tiers["route"], tiers["bulk"], tiers["esc"]
+    route_why = ("Routing/classification runs on every request; the cheapest model that classifies "
+                 "reliably (models.md: router -> nano)." if route.endswith("nano")
+                 else "Routing is subtle here (accuracy-first profile); mini keeps classification reliable.")
 
     def R(summary, alts=None):
         r = {"summary": summary}
@@ -57,7 +130,7 @@ def compose(intent_text, axes, matched):
         agents = [
             {"id": "a-supervisor", "name": "Supervisor",
              "role": "Entry point; classifies each item and routes it to a specialist, and enforces guardrails.",
-             "model": {"deployment": bulk, "tier": "bulk", "rationale": R("Routing is light reasoning; the fast tier fits.")},
+             "model": {"deployment": route, "tier": "bulk", "rationale": R(route_why)},
              "autonomy": "gated",
              "rationale": R("A supervisor isolates orchestration/guardrails from specialist logic and routes multi-topic input.",
                             [{"option": "Single agent with all tools", "rejected_because": "Mixes concerns; hard to evaluate or cost-tier."}])},
@@ -144,6 +217,15 @@ def compose(intent_text, axes, matched):
     if not matched:
         flagged.append("no curated pattern matched — the whole design is uncurated and rests on human judgment")
 
+    # --- first-class enterprise inputs: budget / model availability / data sourcing ---
+    constraints = _constraints(cost_mode, extras.get("model_availability"))
+    _ds = _DATA.get(extras.get("data_sourcing"))
+    data_section = dict(_ds) if _ds else None
+    if extras.get("model_availability") in ("approved_only", "residency"):
+        flagged.append("model availability is restricted — re-map each recommended model onto the allowed set before approval")
+    if extras.get("data_sourcing") == "none":
+        flagged.append("no knowledge source exists yet — it must be built before the agent can ground answers")
+
     bp = {
         "meta": {
             "id": "bp-" + "-".join((intent_text.lower().split() + ["system"])[:3]).strip("-").replace("/", "-") or "bp-system",
@@ -182,4 +264,8 @@ def compose(intent_text, axes, matched):
             "status": "not_deployed",
         },
     }
+    if constraints:
+        bp["intent"]["constraints"] = constraints
+    if data_section:
+        bp["data"] = data_section
     return bp, flagged

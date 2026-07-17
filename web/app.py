@@ -20,7 +20,7 @@ sys.path.insert(0, str(SKILL / "scripts"))
 import validate as V  # noqa: E402
 import render_blueprint as RB  # noqa: E402
 from compose import match, compose  # noqa: E402
-from questions import QUESTIONS, AXES, BY_AXIS  # noqa: E402
+from questions import QUESTIONS, AXES, EXTRA_KEYS, BY_AXIS  # noqa: E402
 
 app = Flask(__name__)
 SESSIONS = {}  # sid -> {"intent": str, "answers": {axis: value}}
@@ -63,10 +63,12 @@ def answer():
         q = remaining[0]
         return jsonify({"done": False, "step": len(answered) + 1, "total": len(QUESTIONS), "question": q})
 
-    # all answered -> design
-    axes = s["answers"]
+    # all answered -> design. Split the 10 structural axes from the 3 enterprise answers
+    # (cost / model / data); match runs on axes, extras enrich cost, constraints, and data.
+    axes = {k: v for k, v in s["answers"].items() if k in AXES}
+    extras = {k: v for k, v in s["answers"].items() if k in EXTRA_KEYS}
     matched, why = match(axes)
-    bp, flagged = compose(s["intent"], axes, matched)
+    bp, flagged = compose(s["intent"], axes, matched, extras)
     errors = V.validate(bp)
     markdown = RB.R(bp)
     return jsonify({
