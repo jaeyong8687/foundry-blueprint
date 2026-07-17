@@ -31,7 +31,7 @@ import { createRoot } from "react-dom/client";
 import htm from "htm";
 import { FluentProvider, webDarkTheme } from "@fluentui/react-components";
 import { VscButton, VscTextarea, VscInput, VscDropdown, VscOption, VscCheckbox,
-         VscBadge, VscDivider, VscTabList, VscTab,
+         VscBadge, VscDivider,
          VscMessageBar, VscMessageBarBody, VscMessageBarTitle } from "vsc-ui-react";
 
 const html = htm.bind(React.createElement);
@@ -124,8 +124,6 @@ function App() {
     if (consoleRef.current) consoleRef.current.scrollTop = consoleRef.current.scrollHeight;
   }, [lines]);
 
-  const reached = { intent: true, interview: !!sid, blueprint: !!result, deploy: approved };
-
   function applyTurn(d) {
     setFree("");
     if (d.done) {
@@ -210,36 +208,9 @@ function App() {
   const frac = total ? Math.max(0, step - 1) / total : 0;
   const portalUrl = dUrl || "https://ai.azure.com";
 
-  // ---- tabs (progress indicator; only reached stages are selectable) ----
-  const tabs = [["intent", "1 Intent"], ["interview", "2 Interview"],
-                ["blueprint", "3 Blueprint"], ["deploy", "4 Deploy"]];
-
   return html`
   <${FluentProvider} theme=${webDarkTheme} style=${{ background: "transparent" }}>
     <div class="app">
-      <div class="titlebar">
-        <div class="brand">
-          <span class="glyph">🧭</span>
-          <span class="brandtext">
-            <span class="name">Blueprint</span>
-            <span class="tagline">Intent → interview → a reviewable BLUEPRINT.md → one-click deploy</span>
-          </span>
-        </div>
-        <span class="spacer"></span>
-        <span class="badges">
-          ${stage !== "intent" ? html`<${ModeBadge} mode=${mode} />` : null}
-          <${VscBadge}>${dryrun ? "● REHEARSAL" : "● LIVE"}<//>
-        </span>
-      </div>
-
-      <div class="tabsrow">
-        <${VscTabList} selectedValue=${stage}
-            onTabSelect=${(_, d) => { if (reached[d.value]) setStage(d.value); }}>
-          ${tabs.map(([v, label]) => html`
-            <${VscTab} key=${v} value=${v} disabled=${!reached[v]}>${label}<//>`)}
-        <//>
-      </div>
-
       <div class="work"><div class=${"wrap" + (stage === "blueprint" || stage === "deploy" ? " wide" : "")}>
 
         ${stage === "intent" ? html`
