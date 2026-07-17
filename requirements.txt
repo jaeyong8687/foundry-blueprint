@@ -4,5 +4,7 @@ jsonschema>=4.0
 pyyaml>=6.0
 # Optional (only for the browser MVP in web/):
 #   flask>=3.0
+# Optional (only for the LLM interviewer in web/llm.py — GitHub Models over a corporate TLS proxy):
+#   truststore>=0.9    (makes Python trust the OS cert store; gh CLI provides the model token)
 # Optional (only for the governance MCP backend in scripts/governance_mcp.py):
 #   mcp>=1.0

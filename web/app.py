@@ -29,9 +29,13 @@ import validate as V  # noqa: E402
 import render_blueprint as RB  # noqa: E402
 from compose import match, compose  # noqa: E402
 from questions import QUESTIONS, AXES, EXTRA_KEYS, BY_AXIS  # noqa: E402
+import llm  # noqa: E402  — adaptive LLM interviewer (GitHub Models), with a scripted fallback
+
+ALL_KEYS = AXES + EXTRA_KEYS  # the 13 design slots compose consumes (10 structural + 3 enterprise)
 
 app = Flask(__name__)
-SESSIONS = {}  # sid -> {"intent": str, "answers": {axis: value}, "blueprint": dict}
+# sid -> {intent, answers{axis:value}, slots{key:value|None}, history[{axis,q,a}], mode, blueprint}
+SESSIONS = {}
 DEPLOYS = {}   # sid -> {"lines": [...], "phase": str, "done": bool, "ok": bool, "url": str|None, "error": str|None}
 _DLOCK = threading.Lock()
 OUT = SKILL / "out" / "web"  # per-session approved blueprint + scaffold (gitignored under /out/)
@@ -49,15 +53,86 @@ def all_questions():
     return jsonify({"total": len(QUESTIONS)})
 
 
+def _is_enum(axis, value):
+    return axis in BY_AXIS and any(c["value"] == value for c in BY_AXIS[axis]["choices"])
+
+
+def _finish(s):
+    """All slots gathered -> deterministic design. Runs on the enum-clean `slots` map, so it works
+    identically whether the answers came from the LLM interviewer or the scripted fallback."""
+    slots = s["slots"]
+    axes = {k: v for k, v in slots.items() if k in AXES and v}
+    extras = {k: v for k, v in slots.items() if k in EXTRA_KEYS and v}
+    matched, why = match(axes)
+    bp, flagged = compose(s["intent"], axes, matched, extras)
+    errors = V.validate(bp)
+    markdown = RB.R(bp)
+    s["blueprint"] = bp  # keep server-side so approve/deploy operate on the same artifact
+    return {
+        "done": True, "mode": s["mode"], "blueprint": bp, "markdown": markdown,
+        "valid": not errors, "errors": errors,
+        "patterns": [{"id": p["id"], "name": p["name"], "why": why.get(p["id"], [])} for p in matched],
+        "flagged": flagged, "axes": axes,
+    }
+
+
+def _scripted_turn(s):
+    """The deterministic fallback: walk the fixed question bank in order over unanswered slots."""
+    remaining = [q for q in QUESTIONS if q["axis"] not in s["answers"]]
+    if not remaining:
+        return _finish(s)
+    q = remaining[0]
+    return {"done": False, "mode": "scripted", "reply": "",
+            "question": {"axis": q["axis"], "q": q["q"], "choices": q["choices"]},
+            "step": len(s["answers"]) + 1, "total": len(ALL_KEYS)}
+
+
+def _llm_turn(s, last):
+    """One adaptive turn. Applies the model's inferred slot values, then returns the next natural
+    question or finishes. Any failure raises so the caller can degrade to the scripted bank."""
+    out = llm.interview(s["intent"], s["slots"], s["history"], last)
+    for k, v in out["extracted"].items():  # already enum-validated inside llm._clean
+        s["slots"][k] = v
+        s["answers"][k] = v
+    filled = sum(1 for k in ALL_KEYS if s["slots"].get(k))
+    nxt = out["next_axis"]
+    # skip anything already known; finish when nothing design-critical remains
+    if nxt and s["slots"].get(nxt):
+        nxt = next((k for k in ALL_KEYS if not s["slots"].get(k)), None)
+    if not nxt or filled >= len(ALL_KEYS) or len(s["history"]) >= len(ALL_KEYS) + 2:
+        return _finish(s)
+    # if we had to override the model's chosen slot, its question text/choices no longer fit —
+    # fall back to that slot's canonical wording so text, axis and choices stay coherent.
+    same = out["next_axis"] == nxt
+    q_text = out["question"] if (same and out["question"]) else BY_AXIS[nxt]["q"]
+    choices = out["choices"] if (same and out["choices"]) else [dict(c) for c in BY_AXIS[nxt]["choices"]]
+    q = {"axis": nxt, "q": q_text, "choices": choices}
+    s["_pending"] = q  # remember what we asked so the next answer can be logged into history
+    return {"done": False, "mode": "llm", "reply": out["reply"], "question": q,
+            "step": filled + 1, "total": len(ALL_KEYS), "llm_ms": out.get("_ms")}
+
+
+def _next_question(s, last):
+    if s["mode"] == "llm":
+        try:
+            return _llm_turn(s, last)
+        except Exception:  # noqa: BLE001 — LLM/network/parse failure -> finish the interview scripted
+            s["mode"] = "scripted"
+    return _scripted_turn(s)
+
+
 @app.post("/api/start")
 def start():
     intent = (request.json or {}).get("intent", "").strip()
     if not intent:
         return jsonify({"error": "Describe what you want to build."}), 400
     sid = uuid.uuid4().hex[:12]
-    SESSIONS[sid] = {"intent": intent, "answers": {}}
-    q = QUESTIONS[0]
-    return jsonify({"sid": sid, "step": 1, "total": len(QUESTIONS), "question": q})
+    s = {"intent": intent, "answers": {}, "slots": {k: None for k in ALL_KEYS},
+         "history": [], "mode": "llm" if llm.available() else "scripted"}
+    SESSIONS[sid] = s
+    payload = _next_question(s, last=None)
+    payload["sid"] = sid
+    return jsonify(payload)
 
 
 @app.post("/api/answer")
@@ -67,34 +142,17 @@ def answer():
     s = SESSIONS.get(sid)
     if not s:
         return jsonify({"error": "Session expired — start over."}), 400
-    if axis in BY_AXIS and value:
-        s["answers"][axis] = value
-    # next unanswered question in order
-    answered = s["answers"]
-    remaining = [q for q in QUESTIONS if q["axis"] not in answered]
-    if remaining:
-        q = remaining[0]
-        return jsonify({"done": False, "step": len(answered) + 1, "total": len(QUESTIONS), "question": q})
-
-    # all answered -> design. Split the 10 structural axes from the 3 enterprise answers
-    # (cost / model / data); match runs on axes, extras enrich cost, constraints, and data.
-    axes = {k: v for k, v in s["answers"].items() if k in AXES}
-    extras = {k: v for k, v in s["answers"].items() if k in EXTRA_KEYS}
-    matched, why = match(axes)
-    bp, flagged = compose(s["intent"], axes, matched, extras)
-    errors = V.validate(bp)
-    markdown = RB.R(bp)
-    s["blueprint"] = bp  # keep server-side so approve/deploy operate on the same artifact
-    return jsonify({
-        "done": True,
-        "blueprint": bp,
-        "markdown": markdown,
-        "valid": not errors,
-        "errors": errors,
-        "patterns": [{"id": p["id"], "name": p["name"], "why": why.get(p["id"], [])} for p in matched],
-        "flagged": flagged,
-        "axes": axes,
-    })
+    if axis and value:
+        enum = _is_enum(axis, value)
+        if enum:
+            s["slots"][axis] = value
+        if enum or s["mode"] == "scripted":  # scripted must advance even on a freeform answer
+            s["answers"][axis] = value
+        pend = s.pop("_pending", None)  # log the asked-question/answer pair for LLM context
+        if pend:
+            s["history"].append({"axis": pend["axis"], "q": pend["q"], "a": value})
+    last = {"axis": axis, "value": value} if (axis and value) else None
+    return jsonify(_next_question(s, last=last))
 
 
 @app.post("/api/approve")

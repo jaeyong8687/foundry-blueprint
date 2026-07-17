@@ -33,6 +33,13 @@
   .qhead { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:6px; }
   .qhead .step { color:var(--muted); font-size:13px; }
   .qtext { font-size:18px; font-weight:600; margin:4px 0 6px; }
+  .modebadge { font-size:12px; padding:3px 10px; border-radius:999px; border:1px solid var(--border); color:var(--muted); white-space:nowrap; }
+  .modebadge.llm { border-color:#2f81f755; color:#79c0ff; }
+  .modebadge.scripted { border-color:#9e6a0355; color:var(--warn); }
+  .qreply { background:#0d1117; border:1px solid var(--border); border-left:3px solid var(--accent);
+            border-radius:0 8px 8px 0; padding:10px 14px; margin:2px 0 14px; color:var(--fg); font-size:14px; }
+  .qsub { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:2px; }
+  .thinking { color:var(--muted); font-style:italic; padding:8px 2px; }
   .bar { height:4px; background:#21262d; border-radius:3px; overflow:hidden; margin-top:14px; }
   .bar > i { display:block; height:100%; width:100%; transform:scaleX(0); transform-origin:left;
              background:var(--accent); transition:transform .25s; }
@@ -102,12 +109,16 @@
 
   <!-- Step 2: interview -->
   <section id="qCard" class="card hidden">
-    <h2>2 · Interview</h2>
-    <div class="qhead"><span class="muted" id="qAxis"></span><span class="step" id="qStep"></span></div>
+    <div class="qhead">
+      <h2 style="margin:0">2 · Interview</h2>
+      <span id="qMode" class="modebadge"></span>
+    </div>
+    <div id="qReply" class="qreply hidden"></div>
+    <div class="qsub"><span class="muted" id="qAxis"></span><span class="step" id="qStep"></span></div>
     <div class="qtext" id="qText"></div>
     <div class="choices" id="qChoices"></div>
     <div class="freeform">
-      <input id="qFree" placeholder="…or type your own answer">
+      <input id="qFree" placeholder="…or type your own answer" onkeydown="if(event.key==='Enter')answerFree()">
       <button onclick="answerFree()">Send</button>
     </div>
     <div class="bar"><i id="qBar" style="width:0%"></i></div>
@@ -152,7 +163,7 @@
 </main>
 <script>
 mermaid.initialize({ startOnLoad:false, theme:"default", securityLevel:"loose" });
-let SID=null, RESULT=null, DRYRUN=false;
+let SID=null, RESULT=null, DRYRUN=false, CUR_AXIS=null;
 fetch("/api/config").then(r=>r.json()).then(c=>{ DRYRUN=!!c.dryrun; }).catch(()=>{});
 
 async function post(url, body){
@@ -162,15 +173,29 @@ async function post(url, body){
 async function start(){
   const intent = document.getElementById("intent").value.trim();
   if(!intent){ alert("Describe what you want to build first."); return; }
+  document.getElementById("intentCard").classList.add("hidden");
+  document.getElementById("qCard").classList.remove("hidden");
+  document.getElementById("qText").textContent="";
+  document.getElementById("qReply").classList.add("hidden");
+  showThinking("🤖 reading your intent…");
   const d = await post("/api/start", {intent});
   if(d.error){ alert(d.error); return; }
   SID = d.sid;
-  document.getElementById("intentCard").classList.add("hidden");
-  document.getElementById("qCard").classList.remove("hidden");
   renderQ(d);
+}
+function showThinking(msg){
+  const box=document.getElementById("qChoices");
+  box.innerHTML='<div class="thinking"><span class="spin">↻</span> '+(msg||"thinking…")+'</div>';
 }
 function renderQ(d){
   const q = d.question;
+  CUR_AXIS = q.axis;
+  const mb=document.getElementById("qMode");
+  if(d.mode==="llm"){ mb.className="modebadge llm"; mb.textContent="🤖 gpt-4o-mini"; }
+  else { mb.className="modebadge scripted"; mb.textContent="📋 scripted"; }
+  const rep=document.getElementById("qReply");
+  if(d.reply){ rep.textContent=d.reply; rep.classList.remove("hidden"); }
+  else rep.classList.add("hidden");
   document.getElementById("qAxis").textContent = q.axis.replace(/_/g," ");
   document.getElementById("qStep").textContent = `${d.step} / ${d.total}`;
   document.getElementById("qText").textContent = q.q;
@@ -186,15 +211,15 @@ function renderQ(d){
   document.getElementById("qFree").value="";
 }
 async function submit(axis, value){
+  showThinking("🤖 thinking…");
   const d = await post("/api/answer", {sid:SID, axis, value});
   if(d.error){ alert(d.error); return; }
   if(d.done){ showResult(d); } else { renderQ(d); }
 }
 function answerFree(){
   const v = document.getElementById("qFree").value.trim();
-  if(!v) return;
-  const axis = document.getElementById("qAxis").textContent.replace(/ /g,"_");
-  submit(axis, v);
+  if(!v || !CUR_AXIS) return;
+  submit(CUR_AXIS, v);
 }
 async function showResult(d){
   RESULT = d;
