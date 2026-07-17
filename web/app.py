@@ -33,6 +33,10 @@ from questions import QUESTIONS, AXES, EXTRA_KEYS, BY_AXIS  # noqa: E402
 import llm  # noqa: E402  — adaptive LLM interviewer (GitHub Models), with a scripted fallback
 
 ALL_KEYS = AXES + EXTRA_KEYS  # the 13 design slots compose consumes (10 structural + 3 enterprise)
+# The design-critical shape floor. The interview length is adaptive, but it never finishes until
+# these are pinned down (asked or inferred), so every blueprint has real shape no matter how few
+# questions the model chose to ask. Everything beyond these the model may infer from intent or skip.
+CORE_AXES = ["autonomy_level", "decision_stakes", "action_reversibility", "data_sensitivity"]
 
 app = Flask(__name__)
 # sid -> {intent, answers{axis:value}, slots{key:value|None}, history[{axis,q,a}], mode, blueprint}
@@ -80,32 +84,64 @@ def _finish(s):
     }
 
 
+def _progress(s):
+    """A soft 0..1 completeness signal for the progress bar, weighted toward the design-critical
+    core (which gates finishing). It tracks 'how close to a usable design', not a question count —
+    the interview has no fixed length — and stays below 1 until the interview actually finishes."""
+    core = sum(1 for k in CORE_AXES if s["slots"].get(k))
+    filled = sum(1 for k in ALL_KEYS if s["slots"].get(k))
+    return round(min(0.92, 0.6 * (core / len(CORE_AXES)) + 0.4 * (filled / len(ALL_KEYS))), 3)
+
+
+def _fallback_title(intent):
+    """A deterministic interview title for when the LLM can't name it: the intent's first clause."""
+    t = re.sub(r"\s+", " ", re.split(r"[.\n!?]", intent.strip())[0]).strip()
+    if len(t) > 52:
+        t = t[:52].rstrip(" ,;:-") + "…"
+    return t or "Agent design"
+
+
 def _scripted_turn(s):
     """The deterministic fallback: walk the fixed question bank in order over unanswered slots."""
     remaining = [q for q in QUESTIONS if q["axis"] not in s["answers"]]
     if not remaining:
         return _finish(s)
-    q = remaining[0]
-    return {"done": False, "mode": "scripted", "reply": "",
-            "question": {"axis": q["axis"], "q": q["q"], "choices": q["choices"]},
-            "step": len(s["answers"]) + 1, "total": len(ALL_KEYS)}
+    src = remaining[0]
+    q = {"axis": src["axis"], "q": src["q"], "choices": src["choices"]}
+    s["_pending"] = q  # record the asked question so the answer logs into history (review + travel-back)
+    return {"done": False, "mode": "scripted", "reply": "", "title": s.get("title", ""),
+            "question": q, "step": len(s["answers"]) + 1, "total": len(ALL_KEYS),
+            "progress": _progress(s)}
 
 
 def _llm_turn(s, last):
     """One adaptive turn. Applies the model's inferred slot values, then returns the next natural
-    question or finishes. Any failure raises so the caller can degrade to the scripted bank."""
+    question or finishes. The interview length is dynamic: the model asks only what THIS intent
+    leaves ambiguous and finishes when confident — but never before the design-critical core
+    (CORE_AXES) is settled, and never past a hard ceiling. Any failure raises so the caller can
+    degrade to the scripted bank."""
     out = llm.interview(s["intent"], s["slots"], s["history"], last)
     for k, v in out["extracted"].items():  # already enum-validated inside llm._clean
         s["slots"][k] = v
         s["answers"][k] = v
     filled = sum(1 for k in ALL_KEYS if s["slots"].get(k))
+    unfilled_core = [k for k in CORE_AXES if not s["slots"].get(k)]
+    hard_cap = len(s["history"]) >= len(ALL_KEYS) + 2  # absolute ceiling — never runs away
+
     nxt = out["next_axis"]
-    # skip anything already known; finish when nothing design-critical remains
-    if nxt and s["slots"].get(nxt):
-        nxt = next((k for k in ALL_KEYS if not s["slots"].get(k)), None)
-    if not nxt or filled >= len(ALL_KEYS) or len(s["history"]) >= len(ALL_KEYS) + 2:
+    if nxt and s["slots"].get(nxt):     # model chose a slot that is already known
+        nxt = None
+    if not nxt:
+        # the model wants to finish: honor it once the critical core is in, else steer to the core
+        # so even a short interview yields a well-shaped design.
+        if unfilled_core and not hard_cap:
+            nxt = unfilled_core[0]
+        else:
+            return _finish(s)
+    elif hard_cap or filled >= len(ALL_KEYS):
         return _finish(s)
-    # if we had to override the model's chosen slot, its question text/choices no longer fit —
+
+    # if we steered to a different slot than the model's pick, its question/choices no longer fit —
     # fall back to that slot's canonical wording so text, axis and choices stay coherent.
     same = out["next_axis"] == nxt
     q_text = out["question"] if (same and out["question"]) else BY_AXIS[nxt]["q"]
@@ -113,7 +149,8 @@ def _llm_turn(s, last):
     q = {"axis": nxt, "q": q_text, "choices": choices}
     s["_pending"] = q  # remember what we asked so the next answer can be logged into history
     return {"done": False, "mode": "llm", "reply": out["reply"], "question": q,
-            "step": filled + 1, "total": len(ALL_KEYS), "llm_ms": out.get("_ms")}
+            "title": s.get("title", ""), "step": len(s["history"]) + 1,
+            "progress": _progress(s), "total": None, "llm_ms": out.get("_ms")}
 
 
 def _next_question(s, last):
@@ -134,7 +171,23 @@ def start():
     s = {"intent": intent, "answers": {}, "slots": {k: None for k in ALL_KEYS},
          "history": [], "mode": "llm" if llm.available() else "scripted"}
     SESSIONS[sid] = s
+
+    # Name the interview from the intent, in parallel with composing the first question so it adds
+    # no latency. LLM-generated when a token is present; deterministic fallback otherwise.
+    box = {}
+
+    def _make_title():
+        try:
+            box["t"] = llm.title(intent) if s["mode"] == "llm" else ""
+        except Exception:  # noqa: BLE001 — any failure just falls back to the deterministic title
+            box["t"] = ""
+
+    th = threading.Thread(target=_make_title, daemon=True)
+    th.start()
     payload = _next_question(s, last=None)
+    th.join(timeout=6)
+    s["title"] = (box.get("t") or "").strip() or _fallback_title(intent)
+    payload["title"] = s["title"]
     payload["sid"] = sid
     return jsonify(payload)
 
@@ -157,6 +210,38 @@ def answer():
             s["history"].append({"axis": pend["axis"], "q": pend["q"], "a": value})
     last = {"axis": axis, "value": value} if (axis and value) else None
     return jsonify(_next_question(s, last=last))
+
+
+@app.post("/api/back")
+def back():
+    """Travel back to a previously answered question. Rewinds the interview to just before that
+    question: the answers given after it are cleared and their slots reopened, then the question is
+    re-presented so the user can answer differently. `index` is the 0-based position in the answered
+    history (`s["history"]`), which the client mirrors in order."""
+    body = request.json or {}
+    sid, index = body.get("sid"), body.get("index")
+    s = SESSIONS.get(sid)
+    if not s:
+        return jsonify({"error": "Session expired — start over."}), 400
+    hist = s["history"]
+    if not isinstance(index, int) or index < 0 or index >= len(hist):
+        return jsonify({"error": "Nothing to go back to."}), 400
+    reopened = hist[index:]            # every answer from the target onward is being undone
+    s["history"] = hist[:index]
+    for h in reopened:                 # reopen the slots those answers had filled
+        ax = h.get("axis")
+        s["slots"][ax] = None
+        s["answers"].pop(ax, None)
+    target = reopened[0]
+    axis = target["axis"]
+    choices = [dict(c) for c in BY_AXIS[axis]["choices"]] if axis in BY_AXIS else []
+    q = {"axis": axis, "q": target["q"], "choices": choices}
+    s["_pending"] = q
+    return jsonify({
+        "done": False, "mode": s["mode"], "reply": "", "question": q,
+        "title": s.get("title", ""), "step": len(s["history"]) + 1,
+        "progress": _progress(s), "total": None,
+    })
 
 
 @app.post("/api/approve")

@@ -31,7 +31,7 @@ import { createRoot } from "react-dom/client";
 import htm from "htm";
 import { FluentProvider, webDarkTheme } from "@fluentui/react-components";
 import { VscButton, VscTextarea, VscInput, VscDropdown, VscOption, VscCheckbox,
-         VscBadge, VscDivider,
+         VscDivider,
          VscMessageBar, VscMessageBarBody, VscMessageBarTitle } from "vsc-ui-react";
 
 const html = htm.bind(React.createElement);
@@ -73,8 +73,70 @@ function Blueprint({ md }) {
   return html`<div class="md" ref=${ref}></div>`;
 }
 
-function ModeBadge({ mode }) {
-  return html`<${VscBadge}>${mode === "llm" ? "🤖 gpt-4o-mini" : "📋 scripted"}<//>`;
+// Whether the viewer prefers reduced motion — the drum's 3D tilt/blur is decorative, so we fall
+// back to a plain dimmed list when this is set.
+const REDUCED = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// A vertical "drum" of previously answered questions, styled like an iOS wheel picker: the item at
+// the focal line reads crisp and upright while the rest tilt back, shrink and fade. Scroll to
+// review; select any item to travel back to that question (later answers are then re-asked).
+function QuestionReel({ items, disabled, onRevisit }) {
+  const ref = useRef(null);
+  const raf = useRef(0);
+
+  function layout() {
+    const reel = ref.current;
+    if (!reel) return;
+    const focal = reel.scrollTop + reel.clientHeight / 2;   // y of the selection line, in scroll space
+    reel.querySelectorAll(".reel-item").forEach((el) => {
+      const center = el.offsetTop + el.offsetHeight / 2;    // offsetTop is transform-stable
+      const d = center - focal;                             // signed px from the focal line
+      const r = Math.max(-1.4, Math.min(1.4, d / reel.clientHeight));
+      const a = Math.min(1, Math.abs(r) * 1.7);             // 0 at focus → 1 far away
+      el.classList.toggle("focused", Math.abs(d) < el.offsetHeight * 0.55);
+      if (REDUCED) {
+        el.style.transform = "none";
+        el.style.opacity = String(Math.max(0.32, 1 - a * 0.68));
+        el.style.filter = "none";
+        return;
+      }
+      el.style.transform = `rotateX(${-r * 52}deg) translateZ(${-a * 52}px) scale(${1 - a * 0.16})`;
+      el.style.opacity = String(Math.max(0.1, 1 - a * 1.02));
+      el.style.filter = a > 0.55 ? `blur(${(a - 0.55) * 2.4}px)` : "none";
+    });
+  }
+
+  function onScroll() {
+    if (raf.current) return;
+    raf.current = requestAnimationFrame(() => { raf.current = 0; layout(); });
+  }
+
+  useEffect(() => {
+    const reel = ref.current;
+    if (!reel) return;
+    reel.scrollTop = reel.scrollHeight;   // rest on the most recent question (bottom) by default
+    layout();
+  }, [items.length]);
+
+  return html`
+    <div class="reelwrap">
+      <div class="reelcap">Previous questions — select one to revisit</div>
+      <div class="reelview">
+        <div class="reel" ref=${ref} onScroll=${onScroll} aria-label="Previously answered questions">
+          <div class="reelpad" aria-hidden="true"></div>
+          ${items.map((h, i) => html`
+            <button type="button" class="reel-item" key=${h.axis + i} disabled=${disabled}
+                onFocus=${(e) => e.currentTarget.scrollIntoView({ block: "center", behavior: REDUCED ? "auto" : "smooth" })}
+                onClick=${() => onRevisit(i)}
+                title="Revisit this question — anything answered after it will be asked again">
+              <span class="reel-q">${h.q}</span>
+              <span class="reel-a">${h.a}</span>
+            </button>`)}
+          <div class="reelpad" aria-hidden="true"></div>
+        </div>
+        <div class="reelband" aria-hidden="true"></div>
+      </div>
+    </div>`;
 }
 
 function App() {
@@ -88,12 +150,13 @@ function App() {
   // interview
   const [sid, setSid] = useState(null);
   const [q, setQ] = useState(null);                    // { axis, q, choices }
-  const [mode, setMode] = useState("scripted");
+  const [title, setTitle] = useState("");              // LLM-named interview title
   const [reply, setReply] = useState("");
-  const [step, setStep] = useState(0);
-  const [total, setTotal] = useState(13);
+  const [step, setStep] = useState(0);                 // current question ordinal (no fixed total)
+  const [progress, setProgress] = useState(0);         // 0..1 design-completeness for the bar
   const [thinking, setThinking] = useState(false);
   const [free, setFree] = useState("");
+  const [history, setHistory] = useState([]);          // answered questions, for the review wheel
 
   // blueprint / approval
   const [result, setResult] = useState(null);          // finish payload
@@ -136,14 +199,15 @@ function App() {
             body: JSON.stringify(d.errors) });
       return;
     }
-    setMode(d.mode); setReply(d.reply || ""); setQ(d.question);
-    setStep(d.step); setTotal(d.total);
+    setReply(d.reply || ""); setQ(d.question);
+    if (d.title) setTitle(d.title);
+    setStep(d.step); setProgress(typeof d.progress === "number" ? d.progress : 0);
   }
 
   async function start() {
     const t = intent.trim();
     if (!t) { setIntentErr(true); return; }
-    setIntentErr(false); setStage("interview"); setQ(null); setReply(""); setThinking(true);
+    setIntentErr(false); setStage("interview"); setQ(null); setReply(""); setHistory([]); setThinking(true);
     const d = await post("/api/start", { intent: t });
     setThinking(false);
     if (d.error) { setStage("intent"); setIntentErr(true); return; }
@@ -152,13 +216,27 @@ function App() {
 
   async function submit(axis, value) {
     if (!axis || !value) return;
+    const asked = q;   // the question being answered right now — capture before applyTurn swaps it
+    const hit = asked && (asked.choices || []).find(c => c.value === value);
+    const label = hit ? hit.label : value;
     setThinking(true);
     const d = await post("/api/answer", { sid, axis, value });
     setThinking(false);
     if (d.error) { setNotice({ intent: "error", title: "", body: d.error }); return; }
+    if (asked) setHistory(h => [...h, { axis: asked.axis, q: asked.q, a: label }]);
     applyTurn(d);
   }
   function submitFree() { const v = free.trim(); if (v && q) submit(q.axis, v); }
+
+  async function revisit(index) {   // travel back to a previously answered question via the wheel
+    if (thinking) return;
+    setNotice(null); setThinking(true);
+    const d = await post("/api/back", { sid, index });
+    setThinking(false);
+    if (d.error) { setNotice({ intent: "error", title: "", body: d.error }); return; }
+    setHistory(h => h.slice(0, index));
+    applyTurn(d);
+  }
 
   async function approve() {
     const d = await post("/api/approve", { sid });
@@ -205,7 +283,6 @@ function App() {
     a.click();
   }
 
-  const frac = total ? Math.max(0, step - 1) / total : 0;
   const portalUrl = dUrl || "https://ai.azure.com";
 
   return html`
@@ -244,11 +321,11 @@ function App() {
         ${stage === "interview" ? html`
           <section class="panel stage">
             <div class="qmeta">
-              <span class="qaxis">${q ? q.axis.replace(/_/g, " ") : "interview"}</span>
-              <${ModeBadge} mode=${mode} />
-              <span class="qstep">${q ? "Step " + step + " of " + total : ""}</span>
+              <span class="qtitle">${title || "Designing your agent"}</span>
+              <span class="qstep">${q ? "Question " + step : ""}</span>
             </div>
-            <div class="progress"><i style=${{ transform: "scaleX(" + frac + ")" }}></i></div>
+            <div class="progress"><i style=${{ transform: "scaleX(" + progress + ")" }}></i></div>
+            ${history.length ? html`<${QuestionReel} items=${history} disabled=${thinking} onRevisit=${revisit} />` : null}
             ${thinking && !q ? html`
               <div class="thinking"><span class="spin">↻</span> reading your intent…</div>` : null}
             ${q ? html`

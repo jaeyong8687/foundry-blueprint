@@ -67,8 +67,9 @@ def _slot_catalog():
 
 _SYSTEM = (
     "You are a senior AI solutions architect interviewing a user to design an agentic system for "
-    "Microsoft Foundry. Your job is to fill a fixed set of DESIGN SLOTS, each with a CLOSED set of "
-    "allowed values, by having a natural conversation.\n\n"
+    "Microsoft Foundry. You work from a set of DESIGN SLOTS, each with a CLOSED set of allowed "
+    "values. Fill them through natural conversation — but ask only what THIS intent leaves unclear; "
+    "the interview has NO fixed length.\n\n"
     "SLOTS (allowed values are the only legal answers you may record):\n{catalog}\n\n"
     "RULES:\n"
     "1. INFER a slot (record it in `extracted` WITHOUT asking) ONLY when the intent or a prior answer "
@@ -89,8 +90,12 @@ _SYSTEM = (
     "never invent values.\n"
     "6. `extracted` maps slot keys to allowed enum values you learned from the LATEST answer plus any "
     "new confident inferences. Use ONLY allowed enum values. Omit slots you're unsure about.\n"
-    "7. When every slot is filled or you can design confidently, set `next_axis` to null, `question` "
-    "to \"\", and `choices` to []. Prefer finishing over asking low-value questions.\n"
+    "7. The interview has NO fixed length — tailor it to THIS intent. Ask only slots the intent "
+    "leaves genuinely ambiguous AND that would change the design; infer the rest. A detailed intent "
+    "may need only a few questions, a vague one more. As soon as the design-critical shape (autonomy, "
+    "stakes, reversibility, data sensitivity) is settled and nothing high-value stays ambiguous, "
+    "FINISH: set `next_axis` to null, `question` to \"\", and `choices` to []. Never pad with "
+    "low-value questions to reach a count.\n"
     "8. Output STRICT JSON ONLY (no markdown, no prose outside the JSON) with keys: extracted "
     "(object), reply (string: at most one short clause acknowledging their last answer — under ~10 "
     "words, empty on the first turn or when nothing needs saying), next_axis (string slot key or "
@@ -196,3 +201,25 @@ def interview(intent, slots, history, last, timeout=40):
     out = _clean(_parse(_chat(messages, timeout=timeout)))
     out["_ms"] = int((time.time() - t) * 1000)
     return out
+
+
+_TITLE_SYSTEM = (
+    "You name agentic-system design interviews. Given the user's build intent, return a short, "
+    "specific title naming the system being designed: 3 to 6 words, Title Case, no surrounding "
+    "quotes, no trailing punctuation, and no filler words like 'interview', 'design', or 'agent'. "
+    "Output STRICT JSON ONLY: {\"title\": \"...\"}."
+)
+
+
+def title(intent, timeout=20):
+    """A short human title for this interview, derived from the intent via a cheap LLM call.
+
+    Returns '' on any failure so the caller can fall back to a deterministic title. Uses only a
+    handful of tokens, so it is safe to run in parallel with the first interview turn.
+    """
+    messages = [
+        {"role": "system", "content": _TITLE_SYSTEM},
+        {"role": "user", "content": (intent or "").strip()[:600]},
+    ]
+    out = _parse(_chat(messages, temperature=0.3, max_tokens=24, timeout=timeout))
+    return (out.get("title") or "").strip().strip('"').strip()
