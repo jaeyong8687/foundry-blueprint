@@ -36,6 +36,11 @@ import { VscButton, VscTextarea, VscInput, VscDropdown, VscOption, VscCheckbox,
 
 const html = htm.bind(React.createElement);
 const REGIONS = ["eastus2", "westus", "swedencentral", "eastus", "westus3"];
+const EXAMPLES = [
+  { label: "Voice complaint handling", text: "A voice agent that handles inbound customer complaint calls, resolves routine ones, and hands off risky cases to a human." },
+  { label: "Invoice triage", text: "An agent that reads incoming vendor invoices, validates them against purchase orders, and routes exceptions to the finance team." },
+  { label: "IT support copilot", text: "An internal copilot that answers employee IT questions from our knowledge base and opens a ticket for anything it can't resolve." },
+];
 
 // Fluent's onChange hands back (event, data); read data.value, falling back to the raw target.
 const txt = (ev, data) => (data && data.value !== undefined) ? data.value
@@ -213,8 +218,13 @@ function App() {
   <${FluentProvider} theme=${webDarkTheme} style=${{ background: "transparent" }}>
     <div class="app">
       <div class="titlebar">
-        <span class="logo">🧭 Blueprint</span>
-        <span class="sub">free-text intent → guided interview → a reviewable BLUEPRINT.md → one-click deploy</span>
+        <div class="brand">
+          <span class="glyph">🧭</span>
+          <span class="brandtext">
+            <span class="name">Blueprint</span>
+            <span class="tagline">Intent → interview → a reviewable BLUEPRINT.md → one-click deploy</span>
+          </span>
+        </div>
         <span class="spacer"></span>
         <span class="badges">
           ${stage !== "intent" ? html`<${ModeBadge} mode=${mode} />` : null}
@@ -230,63 +240,71 @@ function App() {
         <//>
       </div>
 
-      <div class="work"><div class="wrap">
+      <div class="work"><div class=${"wrap" + (stage === "blueprint" || stage === "deploy" ? " wide" : "")}>
 
         ${stage === "intent" ? html`
-          <section class="panel">
-            <h2>1 · What do you want to build?</h2>
+          <section class="panel hero stage">
+            <div class="phead">
+              <h2 class="ptitle">What do you want to build?</h2>
+              <p class="psub">Describe your intent in plain language. Blueprint interviews you one question
+                at a time, then designs a governed, rationale-bearing plan you can review and deploy.</p>
+            </div>
             <${VscTextarea} value=${intent}
               onChange=${(e, d) => { setIntent(txt(e, d)); if (intentErr) setIntentErr(false); }}
               placeholder="e.g. A voice agent that handles inbound customer complaint calls, resolves routine ones, and hands off risky cases to a human."
-              style=${{ width: "100%", minHeight: "96px" }} />
-            <div class="row mt12">
+              style=${{ width: "100%", minHeight: "104px" }} />
+            <div class="row mt16">
               <${VscButton} appearance="primary" onClick=${() => start()}>Start the interview →<//>
+              <span class="hint muted">or start from an example</span>
+            </div>
+            <div class="examples">
+              ${EXAMPLES.map(ex => html`
+                <button key=${ex.label} class="chip" type="button"
+                  onClick=${() => { setIntent(ex.text); if (intentErr) setIntentErr(false); }}>
+                  ${ex.label}
+                </button>`)}
             </div>
             ${intentErr ? html`
-              <div class="mt12"><${VscMessageBar} intent="warning">
+              <div class="mt16"><${VscMessageBar} intent="warning">
                 <${VscMessageBarBody}>Describe what you want to build first.<//>
               <//></div>` : null}
-            <p class="muted mt12 mb0">The agent interviews you one question at a time (guess-and-react),
-              then designs a governed, rationale-bearing blueprint you can review.</p>
           </section>` : null}
 
         ${stage === "interview" ? html`
-          <section class="panel">
-            <div class="qhead">
-              <h2 style=${{ margin: 0 }}>2 · Interview</h2>
+          <section class="panel stage">
+            <div class="qmeta">
+              <span class="qaxis">${q ? q.axis.replace(/_/g, " ") : "interview"}</span>
               <${ModeBadge} mode=${mode} />
+              <span class="qstep">${q ? "Step " + step + " of " + total : ""}</span>
             </div>
+            <div class="progress"><i style=${{ transform: "scaleX(" + frac + ")" }}></i></div>
             ${thinking && !q ? html`
-              <div class="thinking"><span class="spin">↻</span> 🤖 reading your intent…</div>` : null}
+              <div class="thinking"><span class="spin">↻</span> reading your intent…</div>` : null}
             ${q ? html`
               ${reply ? html`<div class="qreply">${reply}</div>` : null}
-              <div class="qhead">
-                <span class="qaxis">${q.axis.replace(/_/g, " ")}</span>
-                <span class="qstep">${step} / ${total}</span>
-              </div>
               <div class="qtext">${q.q}</div>
               <div class="choices">
                 ${(q.choices || []).map((c, i) => html`
                   <${VscButton} key=${c.value + i}
-                      appearance=${i === 0 ? "primary" : "secondary"}
+                      appearance="secondary"
                       disabled=${thinking}
                       onClick=${() => submit(q.axis, c.value)}>
-                    ${c.label}${i === 0 ? html`<span class="muted" style=${{ marginLeft: 8, fontSize: 11 }}>· recommended</span>` : null}
+                    ${c.label}${i === 0 ? html`<span class="rec">Recommended</span>` : null}
                   <//>`)}
               </div>
+              ${(q.choices && q.choices.length) ? html`<div class="orline">or answer in your own words</div>` : null}
               <div class="freeform">
                 <${VscInput} value=${free} disabled=${thinking}
                   onChange=${(e, d) => setFree(txt(e, d))}
                   onKeyDown=${(e) => { if (e.key === "Enter") submitFree(); }}
-                  placeholder="…or type your own answer" />
-                <${VscButton} disabled=${thinking || !free.trim()} onClick=${submitFree}>Send<//>
+                  placeholder=${(q.choices && q.choices.length) ? "Type your own answer…" : "Type your answer…"} />
+                <${VscButton} appearance="primary" disabled=${thinking || !free.trim()} onClick=${submitFree}>Send<//>
               </div>
-              ${thinking ? html`<div class="thinking"><span class="spin">↻</span> 🤖 thinking…</div>` : null}
-              <div class="progress"><i style=${{ transform: "scaleX(" + frac + ")" }}></i></div>` : null}
+              ${thinking ? html`<div class="thinking"><span class="spin">↻</span> thinking…</div>` : null}` : null}
           </section>` : null}
 
         ${result && (stage === "blueprint" || stage === "deploy") ? html`
-          <section>
+          <section class="stage">
             ${notice ? html`
               <div style=${{ marginBottom: 14 }}>
                 <${VscMessageBar} intent=${notice.intent}>
@@ -312,11 +330,13 @@ function App() {
           </section>` : null}
 
         ${approved ? html`
-          <section class="panel" ref=${deployRef}>
-            <h2>4 · Deploy to Foundry portal</h2>
-            <p class="muted mb0" style=${{ marginTop: 0 }}>One click scaffolds real Foundry agents and runs
-              <code>azd up</code> on this machine — they land in <b>your</b> Azure AI Foundry portal
-              Playground. No copy-paste: you're already logged in via azd and the subscription is auto-detected.</p>
+          <section class="panel stage" ref=${deployRef}>
+            <div class="phead">
+              <h2 class="ptitle">Deploy to your Foundry portal</h2>
+              <p class="psub">One click scaffolds real Foundry agents and runs <code>azd up</code> on this
+                machine — they land in <b>your</b> Azure AI Foundry portal Playground. No copy-paste: you're
+                already logged in via azd and the subscription is auto-detected.</p>
+            </div>
 
             <div class="deploybar">
               <div>

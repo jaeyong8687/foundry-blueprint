@@ -21,3 +21,6 @@ Thumbs.db
 /out/
 *.BLUEPRINT.md
 !blueprint/examples/*.BLUEPRINT.md
+
+# impeccable design-skill local cache (not repo content)
+.impeccable/
