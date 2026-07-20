@@ -455,8 +455,6 @@ def voice_token():
     """Start a voice interview: create a session, mint an ephemeral realtime token whose session
     carries the deep interviewer instructions, and (in parallel) name the interview."""
     intent = (request.json or {}).get("intent", "").strip()
-    if not intent:
-        return jsonify({"error": "먼저 무엇을 만들고 싶은지 알려주세요."}), 400
     if not voice.available():
         return jsonify({"error": "voice_unconfigured"}), 503
     sid = uuid.uuid4().hex[:12]
@@ -472,14 +470,19 @@ def voice_token():
         except Exception:  # noqa: BLE001 — any failure just falls back to the deterministic title
             box["t"] = ""
 
-    th = threading.Thread(target=_make_title, daemon=True)
-    th.start()
+    # Only name the interview up front when there's a typed seed; a cold voice start
+    # gets its title from the transcript at finish instead.
+    th = None
+    if intent:
+        th = threading.Thread(target=_make_title, daemon=True)
+        th.start()
     try:
         tok = voice.mint_token(intent)
     except Exception as e:  # noqa: BLE001 — surface a clean error; the client falls back to text
         return jsonify({"error": "voice_token_failed", "detail": str(e)[:200]}), 502
-    th.join(timeout=6)
-    s["title"] = (box.get("t") or "").strip() or _fallback_title(intent)
+    if th:
+        th.join(timeout=6)
+    s["title"] = ((box.get("t") or "").strip() or _fallback_title(intent)) if intent else ""
     cfg = voice.public_config()
     return jsonify({"sid": sid, "token": tok["value"], "expires_at": tok.get("expires_at"),
                     "calls_url": cfg["calls_url"], "deployment": cfg["deployment"],
@@ -504,6 +507,15 @@ def voice_finish():
         if k in s["slots"]:
             s["slots"][k] = v
     s["_deep"] = ex.get("deep") or {}
+    if not (s.get("title") or "").strip():
+        seed = (s["_deep"].get("summary") or "").strip() or " ".join(
+            t.get("text", "") for t in transcript
+            if isinstance(t, dict) and t.get("role") == "user")[:600]
+        try:
+            t = llm.title(seed) if (seed and llm.available()) else ""
+        except Exception:  # noqa: BLE001 — title is best-effort; fall back to a deterministic one
+            t = ""
+        s["title"] = (t or "").strip() or _fallback_title(seed)
     payload = _finish(s)
     payload["title"] = s.get("title", "")
     payload["extracted"] = {"axes": ex.get("axes", {}), "extras": ex.get("extras", {}),

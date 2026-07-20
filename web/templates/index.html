@@ -226,8 +226,7 @@ function App() {
   function voiceFail(msg) { teardownVoice(); setVSpeaking(null); setVErr(msg); setVStatus("error"); }
 
   async function startVoice() {
-    const t = intent.trim();
-    if (!t) { setIntentErr(true); return; }
+    const t = intent.trim();   // optional seed — a cold start is fine; the interviewer opens by asking
     setIntentErr(false); setVErr(null); setVTurns([]); vTurnsRef.current = [];
     vLiveRef.current = ""; setVLive(""); setVSpeaking(null);
     setStage("voice"); setVStatus("connecting");
@@ -359,7 +358,7 @@ function App() {
                   <span class="micdot" aria-hidden="true"></span> Start voice interview
                 <//>
                 <${VscButton} appearance="secondary" onClick=${() => start()}>Type instead<//>
-                <span class="hint muted">a spoken conversation — talk through your intent and constraints</span>
+                <span class="hint muted">a spoken conversation — just start talking, or jot a line first</span>
               ` : html`
                 <${VscButton} appearance="primary" onClick=${() => start()}>Start the interview →<//>
                 <span class="hint muted">or start from an example</span>
