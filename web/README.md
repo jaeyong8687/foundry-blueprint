@@ -11,12 +11,16 @@ validator, and `render_blueprint.py` — so the whole flow runs **with no LLM ke
 
 ## What it demonstrates
 
-1. **Interview** — one guess-and-react multiple-choice question at a time (from `patterns/axes.json`),
-   with a recommended default and a freeform escape hatch. This is the collaborative-planning UX.
+1. **Interview** — one guess-and-react multiple-choice question at a time, with a recommended default
+   and a freeform escape hatch: the 10 structural axes (from `patterns/axes.json`) that decide the
+   shape, then the 3 first-class **enterprise** questions the doctrine won't skip — cost sensitivity,
+   model availability, and data sourcing. This is the collaborative-planning UX.
 2. **Match** — the deterministic curated-pattern matcher runs on the collected axes and shows, honestly,
    which patterns applied (and, when none do, says so instead of pretending).
 3. **Design** — a schema-**valid** `blueprint.json` is composed from the matched patterns + answers
-   (single-agent vs supervisor-specialists chosen by the axes, model tiering, governance gate).
+   (single-agent vs supervisor-specialists chosen by the axes; a cost/efficiency-optimal model per
+   agent — router → `nano`, specialists → `mini`, hard-reasoning escalation → `gpt-4.1`; governance
+   gate; budget/model constraints; and a data block from the data-sourcing answer).
 4. **Review** — the full `BLUEPRINT.md` renders in the browser with **live architecture + call-flow
    diagrams** (mermaid), decisions with rejected alternatives, governance, and ⚠️ markers on the
    sections a human still has to fill (security, risks, NFRs, …).

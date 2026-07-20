@@ -1,13 +1,15 @@
 """Interview question bank — the guess-and-react UX from reference/interview.md, as data.
 
-Each axis maps to a plain-language question and human-readable choices (recommended/most-likely
-first). The web UI shows one at a time; the user picks a choice or types their own (freeform maps
-back to the axis via `custom`). This is the deterministic, no-LLM slice of the interview: the axes
-ARE the questions. A real deployment would layer LLM reverse-questioning on top.
+Two groups, asked in order: the 10 structural **axes** (the shape floor `match` runs on), then the
+3 first-class **enterprise** questions the doctrine says an architect can't skip — cost sensitivity,
+model availability, and data sourcing. Each maps to a plain-language question and human-readable
+choices (recommended/most-likely first). The web UI shows one at a time; the user picks a choice or
+types their own (freeform maps back via `custom`). This is the deterministic, no-LLM slice; a real
+deployment layers LLM reverse-questioning and adaptive follow-ups on top.
 """
 
 # order matters: design-critical axes first so the shape is decided early
-QUESTIONS = [
+AXIS_QUESTIONS = [
     {
         "axis": "autonomy_level",
         "q": "How far should the system act on its own?",
@@ -101,5 +103,46 @@ QUESTIONS = [
     },
 ]
 
-AXES = [q["axis"] for q in QUESTIONS]
+# First-class enterprise questions (NOT structural axes): cost, per-agent model choice, and where
+# the data comes from. reference/interview.md treats these as must-ask ground an architect can't
+# skip — they drive model tiering, the budget envelope, and what the system can actually ground on.
+# Keyed under `axis` for front-end compatibility, but their keys are not part of the 10-axis floor.
+EXTRA_QUESTIONS = [
+    {
+        "axis": "cost_sensitivity",
+        "q": "How cost-sensitive is this? (drives which model each agent gets)",
+        "choices": [
+            {"value": "balanced", "label": "Balance cost and accuracy — cheap models for routine work, premium only for hard cases"},
+            {"value": "cheap", "label": "Keep it as cheap as possible (accept some accuracy loss)"},
+            {"value": "accuracy", "label": "Accuracy first, cost is secondary"},
+            {"value": "ceiling", "label": "There's a hard monthly budget ceiling to fit"},
+        ],
+    },
+    {
+        "axis": "model_availability",
+        "q": "Which models can you actually use in your Azure environment?",
+        "choices": [
+            {"value": "default", "label": "Not sure — recommend a cost/efficiency-optimal default per agent and flag it for approval"},
+            {"value": "standard", "label": "Standard Azure OpenAI (gpt-4.1 family) is fine"},
+            {"value": "approved_only", "label": "Only specific approved models are allowed"},
+            {"value": "residency", "label": "Data-residency limits us to certain regions/models"},
+        ],
+    },
+    {
+        "axis": "data_sourcing",
+        "q": "What does the agent ground its answers/actions in, and where does that live?",
+        "choices": [
+            {"value": "kb", "label": "Existing docs / knowledge base (SharePoint, wiki) → a search index (RAG)"},
+            {"value": "db", "label": "A database / data lake"},
+            {"value": "api", "label": "External systems via live API"},
+            {"value": "none", "label": "Nothing yet — we'd build the knowledge source"},
+        ],
+    },
+]
+
+# The full ordered interview: the 10-axis shape floor, then the 3 first-class enterprise questions.
+QUESTIONS = AXIS_QUESTIONS + EXTRA_QUESTIONS
+
+AXES = [q["axis"] for q in AXIS_QUESTIONS]          # the 10 structural axes (match runs on these)
+EXTRA_KEYS = [q["axis"] for q in EXTRA_QUESTIONS]   # cost / model / data — threaded into compose
 BY_AXIS = {q["axis"]: q for q in QUESTIONS}

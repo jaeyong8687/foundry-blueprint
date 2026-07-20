@@ -7,8 +7,11 @@ Emits, into <out>/:
   - azure.yaml            : services.ai-project.deployments[] (models, provisioned by
                             `azd provision`) + one services.<agent> block per hosted agent
                             (registered by `azd deploy`). This is the real azd scaffold spine.
-  - src/<agent>/main.py   : agent-as-server stub per agent (code-gen fills the logic)
-  - src/<agent>/requirements.txt
+  - src/<agent>/{main.py,Dockerfile,requirements.txt,.dockerignore}
+                          : runnable Agent Framework agent-as-server (FoundryChatClient +
+                            ResponsesHostServer), with an optional MCP custom-tool hook
+                            (BLUEPRINT_MCP_URL) so the deployed agent can call your own
+                            governance/business backend from inside the portal Playground.
   - .env.example
   - GOVERNANCE.md         : topology + gates the blueprint carries but azure.yaml CANNOT hold
                             (the honest boundary — must be wired in agent code)
@@ -48,7 +51,10 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
 
     agents = bp["agents"]
-    mapping = {m["agent_id"]: m["foundry_agent_name"] for m in bp["deployment"]["foundry"]["agent_mapping"]}
+    # Foundry agent names are optional in a valid blueprint (non-Foundry targets drop them, and an
+    # edited/synced doc may too). Fall back to each agent's own name — every use slugs it anyway.
+    _fmap = (bp.get("deployment", {}).get("foundry", {}) or {}).get("agent_mapping", []) or []
+    mapping = {m["agent_id"]: m["foundry_agent_name"] for m in _fmap}
 
     # 1. Dedup model deployments across agents -> ai-project.deployments[]
     models = {}
@@ -93,6 +99,9 @@ def main() -> int:
         ]
         if svc == entry_slug and gate_ids:
             env_vars.append({"name": "BLUEPRINT_GATES", "value": ",".join(gate_ids)})
+            # Entry agent calls the governance backend (MCP server) at runtime. Empty in .env =
+            # no custom tool registered; the agent still runs. See main.py get_mcp_tool hook.
+            env_vars.append({"name": "BLUEPRINT_MCP_URL", "value": "${BLUEPRINT_MCP_URL}"})
         block = {
             "project": f"src/{svc}",
             "host": "azure.ai.agent",
@@ -104,7 +113,6 @@ def main() -> int:
             "codeConfiguration": {
                 "runtime": "python_3_13",
                 "entryPoint": "main.py",
-                "dependencyResolution": "remote_build",
             },
             "container": {"resources": dict(TIER_RESOURCES.get(tier, TIER_RESOURCES["bulk"]))},
             "environmentVariables": env_vars,
@@ -133,26 +141,72 @@ def main() -> int:
         d.mkdir(parents=True, exist_ok=True)
         role = a.get("role", a["name"]).replace('"', "'")
         (d / "main.py").write_text(
-            "import os\n"
-            "from dotenv import load_dotenv\n"
-            "load_dotenv(override=True)\n\n"
+            "import logging\n"
+            "import os\n\n"
+            "from agent_framework import Agent\n"
+            "from agent_framework.foundry import FoundryChatClient\n"
+            "from agent_framework_foundry_hosting import ResponsesHostServer\n"
+            "from azure.identity import DefaultAzureCredential\n"
+            "from dotenv import load_dotenv\n\n"
+            "load_dotenv(override=True)\n"
+            "logger = logging.getLogger(__name__)\n\n"
             f'# Agent: {a["name"]} (tier: {a.get("model",{}).get("tier","")})\n'
-            f'INSTRUCTIONS = """{role}"""\n\n'
-            "MODEL = os.environ['AZURE_AI_MODEL_DEPLOYMENT_NAME']\n\n"
-            "# TODO(code-gen): build the ChatAgent/Workflow with Microsoft Agent Framework,\n"
-            "# wire tools, then host via `from_agent_framework(agent).run()` (agent-as-server).\n"
-            "# Topology + HITL gate: see ../../GOVERNANCE.md — NOT expressible in azure.yaml.\n"
+            f'INSTRUCTIONS = """{role}"""\n\n\n'
+            "def main() -> None:\n"
+            "    client = FoundryChatClient(\n"
+            '        project_endpoint=os.environ["FOUNDRY_PROJECT_ENDPOINT"],\n'
+            '        model=os.environ["AZURE_AI_MODEL_DEPLOYMENT_NAME"],\n'
+            "        credential=DefaultAzureCredential(),\n"
+            "    )\n\n"
+            "    tools = []\n"
+            "    # Custom tool -> your own backend (governance gates, business APIs) as an MCP\n"
+            "    # server. The agent runs in the Foundry portal Playground and calls it at runtime.\n"
+            '    mcp_url = os.environ.get("BLUEPRINT_MCP_URL")\n'
+            "    if mcp_url:\n"
+            "        tools.append(\n"
+            "            client.get_mcp_tool(\n"
+            '                name="BlueprintGovernance",\n'
+            "                url=mcp_url,\n"
+            '                approval_mode="never_require",\n'
+            "            )\n"
+            "        )\n\n"
+            "    agent = Agent(\n"
+            "        client=client,\n"
+            "        instructions=INSTRUCTIONS,\n"
+            "        tools=tools,\n"
+            '        default_options={"store": False},\n'
+            "    )\n"
+            "    # Topology + HITL gate detail the runtime enforces: see ../../GOVERNANCE.md.\n"
+            "    ResponsesHostServer(agent).run()\n\n\n"
+            'if __name__ == "__main__":\n'
+            "    main()\n"
         )
         (d / "requirements.txt").write_text(
-            "agent-framework-azure-ai==1.0.0b260107\n"
-            "agent-framework-core==1.0.0b260107\n"
-            "azure-ai-agentserver-agentframework==1.0.0b10\n"
-            "azure-ai-agentserver-core==1.0.0b10\n"
+            "agent-framework-foundry\n"
+            "agent-framework-foundry-hosting>=1.0.0a260630\n"
+            "azure-identity\n"
             "python-dotenv\n"
         )
+        (d / "Dockerfile").write_text(
+            "FROM python:3.12-slim\n"
+            "WORKDIR /app\n"
+            "COPY . user_agent/\n"
+            "WORKDIR /app/user_agent\n"
+            "RUN if [ -f requirements.txt ]; then pip install -r requirements.txt; "
+            'else echo "No requirements.txt found"; fi\n'
+            "EXPOSE 8088\n"
+            'CMD ["python", "main.py"]\n'
+        )
+        (d / ".dockerignore").write_text(".env\n__pycache__/\n*.pyc\n.venv/\n")
 
     # 4. .env.example (one model-deployment var per agent service)
-    env_lines = ["AZURE_AI_PROJECT_ENDPOINT=<project-endpoint>"]
+    env_lines = [
+        "# Foundry project endpoint — azd writes .azure/<env>/.env on `azd up`",
+        "FOUNDRY_PROJECT_ENDPOINT=<project-endpoint>",
+        "# Optional: your governance/business backend as an MCP server URL (empty = no custom tool)",
+        "BLUEPRINT_MCP_URL=",
+        "# One deployed-model name per agent (agents may each use a different model)",
+    ]
     for a in agents:
         svc = slug(mapping.get(a["id"], a["name"]))
         var = "AZURE_AI_MODEL_DEPLOYMENT_NAME_" + svc.replace('-', '_').upper()
@@ -177,7 +231,7 @@ def main() -> int:
     print(f"✅ Scaffolded azd project into {out}/")
     print(f"   azure.yaml: 1 ai-project ({len(deployments)} model deployment(s)) + {len(agents)} hosted-agent service(s)")
     print(f"   model deployments: {', '.join(sorted(models))}")
-    print(f"   src/: {len(agents)} agent skeleton(s)")
+    print(f"   src/: {len(agents)} agent(s) — main.py + Dockerfile + requirements.txt each")
     if to_confirm:
         print(f"   ⚠️  model version to CONFIRM with architect: {', '.join(to_confirm)}")
     print(f"   ℹ️  topology + {len(bp['governance']['gates'])} gate(s) -> GOVERNANCE.md (azure.yaml can't hold them)")
