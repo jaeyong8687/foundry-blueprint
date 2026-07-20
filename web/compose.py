@@ -269,3 +269,138 @@ def compose(intent_text, axes, matched, extras=None):
     if data_section:
         bp["data"] = data_section
     return bp, flagged
+
+
+# --- deep voice-interview enrichment --------------------------------------------------------------
+
+# Extractor hosting vocab -> (schema target_platform, human label for the decision/note).
+_HOSTING_TARGET = {
+    "foundry_hosted_agent": ("foundry_hosted_agent", "Foundry-hosted agents"),
+    "foundry_agents": ("foundry_agents", "Foundry Agent Service"),
+    "container_apps": ("container_apps", "Azure Container Apps"),
+    "local": ("local", "Local runtime"),
+    "aks": ("other", "Azure Kubernetes Service (AKS)"),
+    "functions": ("other", "Azure Functions"),
+    "other": ("other", "a non-standard target"),
+}
+
+
+def augment(bp, deep, flagged=None):
+    """Layer the deep voice-interview findings onto a base (schema-valid) blueprint from `compose`.
+
+    Only touches structures the schema already defines — hosting -> deployment.target_platform,
+    tools/MCP -> the entry agent's tools[], and the rest as intent.constraints / success_metrics /
+    actors / decisions — so the result stays valid. Everything is best-effort and additive; unknown
+    or empty fields are simply skipped. Mutates and returns `bp`.
+    """
+    deep = deep or {}
+    flagged = flagged if flagged is not None else []
+    if not deep:
+        return bp
+
+    intent = bp.setdefault("intent", {})
+    constraints = intent.setdefault("constraints", [])
+    have_kinds = {c.get("kind") for c in constraints}
+
+    def add_constraint(kind, statement):
+        if statement and (kind not in have_kinds or kind in ("integration", "other")):
+            constraints.append({"kind": kind, "statement": statement})
+            have_kinds.add(kind)
+
+    def R(summary):
+        return {"summary": summary}
+
+    # --- hosting / runtime target -> deployment.target_platform (+ an explicit decision) ---
+    hosting = deep.get("hosting")
+    if hosting in _HOSTING_TARGET:
+        target, label = _HOSTING_TARGET[hosting]
+        dep = bp.setdefault("deployment", {})
+        dep["target_platform"] = target
+        if target != "foundry_agents":  # foundry mapping only makes sense for foundry targets
+            dep.pop("foundry", None)
+        note = f"Runtime/host target: {label}."
+        if target == "other":
+            note += " Recorded as target_platform=other since the schema has no dedicated enum for it."
+            flagged.append(f"hosting target '{label}' has no first-class schema value — recorded as 'other'")
+        bp.setdefault("decisions", []).append({
+            "id": "d-hosting", "decision": "Hosting / runtime target",
+            "choice": label, "reversible": False, "rationale": R(note)})
+
+    # --- tools & MCP connections -> the entry agent's tools[] ---
+    agents = bp.get("agents") or []
+    entry_id = (bp.get("topology") or {}).get("entry_agent")
+    entry_agent = next((a for a in agents if a.get("id") == entry_id), agents[0] if agents else None)
+
+    def _tool_type(name):
+        n = (name or "").lower()
+        if "mcp" in n:
+            return "mcp"
+        if any(k in n for k in ("knowledge", "kb", "vector", "index", "search", "retriev")):
+            return "knowledge"
+        if any(k in n for k in ("openapi", "rest", "http", "api")):
+            return "openapi"
+        return "function"
+
+    if entry_agent is not None:
+        existing = entry_agent.setdefault("tools", [])
+        have_tools = {(t.get("name") or "").strip().lower() for t in existing}
+
+        def add_tool(name, ttype=None, purpose=None):
+            name = (name or "").strip()
+            key = name.lower()
+            if not name or key in have_tools:
+                return
+            existing.append({"name": name, "type": ttype or _tool_type(name),
+                             "purpose": purpose or f"Connect to {name}."})
+            have_tools.add(key)
+
+        # explicit tools first (already typed by the extractor), then callable integrations
+        for t in (deep.get("tools") or []):
+            if isinstance(t, dict) and t.get("name"):
+                add_tool(t["name"], t.get("type"), t.get("purpose"))
+        for name in (deep.get("integrations") or []):
+            add_tool(name)
+
+    # --- external integrations -> integration constraints ---
+    for name in deep.get("integrations") or []:
+        add_constraint("integration", f"Must connect to {name}.")
+
+    # --- latency / residency / compliance / auth / budget -> constraints ---
+    if deep.get("latency"):
+        add_constraint("latency", deep["latency"])
+    if deep.get("residency"):
+        add_constraint("data_residency", deep["residency"])
+    if deep.get("compliance"):
+        add_constraint("regulatory", f"Operates under {deep['compliance']}.")
+    if deep.get("auth"):
+        add_constraint("security", f"Authentication / identity: {deep['auth']}.")
+    if deep.get("scale"):
+        add_constraint("other", f"Scale: {deep['scale']}.")
+    if deep.get("budget"):
+        add_constraint("budget", deep["budget"])
+
+    # --- concrete success metrics replace the generic placeholders ---
+    metrics = deep.get("success_metrics") or []
+    if metrics:
+        cleaned = [{k: v for k, v in m.items() if v} for m in metrics]
+        intent["success_metrics"] = cleaned or intent.get("success_metrics")
+
+    # --- actors ---
+    if deep.get("actors"):
+        intent["actors"] = deep["actors"]
+
+    # --- extra technical decisions surfaced in the interview ---
+    for i, dc in enumerate(deep.get("decisions") or []):
+        bp.setdefault("decisions", []).append({
+            "id": f"d-voice-{i+1}", "decision": dc["decision"], "choice": dc["choice"],
+            "reversible": True, "rationale": R(dc.get("rationale") or "Surfaced during the interview.")})
+
+    # --- provenance: mark voice origin + append the interview trace ---
+    meta = bp.setdefault("meta", {})
+    prov = meta.setdefault("provenance", {})
+    prov["generated_by"] = "blueprint web MVP (voice interview → LLM extraction → deterministic compose)"
+    if deep.get("summary"):
+        base = prov.get("interview_summary") or ""
+        prov["interview_summary"] = (deep["summary"] + " " + base).strip()
+
+    return bp

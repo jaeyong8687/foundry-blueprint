@@ -223,3 +223,131 @@ def title(intent, timeout=20):
     ]
     out = _parse(_chat(messages, temperature=0.3, max_tokens=24, timeout=timeout))
     return (out.get("title") or "").strip().strip('"').strip()
+
+
+# --- transcript -> structured design brief (for the voice interview) ------------------------------
+
+_TOOL_TYPES = {"function", "mcp", "openapi", "knowledge", "code_interpreter", "sub_agent", "builtin"}
+_HOSTING = {"foundry_hosted_agent", "foundry_agents", "container_apps", "aks", "functions", "local", "other"}
+_TOPOLOGY = {"single_agent", "supervisor_specialists", "sequential_pipeline", "group_chat", "handoff", "hierarchical", "custom"}
+
+_EXTRACT_SYSTEM = (
+    "You read a TRANSCRIPT of a spoken architecture interview (a senior architect interviewing "
+    "someone who wants to build an agentic system for Microsoft Foundry) and distill it into a "
+    "structured design brief. Extract ONLY what the transcript actually supports — never invent "
+    "facts the person did not give. Leave anything genuinely unknown out (omit the key or use null); "
+    "a thin honest brief beats a padded one.\n\n"
+    "Part A — DESIGN SLOTS. Each has a CLOSED set of allowed values; record ONLY those exact enum "
+    "strings, and only when the transcript makes the answer clear:\n{catalog}\n\n"
+    "Part B — DEEP FIELDS (free-form unless an enum is named). Fill from the technical discussion:\n"
+    "- hosting: one of [foundry_hosted_agent, foundry_agents, container_apps, aks, functions, local, "
+    "other] — the runtime/host they intend (ACA=container_apps, Foundry-hosted=foundry_hosted_agent).\n"
+    "- topology_pattern: one of [single_agent, supervisor_specialists, sequential_pipeline, "
+    "group_chat, handoff, hierarchical, custom] if the agent structure is clear.\n"
+    "- tools: array of {name, type, purpose} where type is one of [function, mcp, openapi, knowledge, "
+    "code_interpreter, sub_agent, builtin] — every tool / MCP server / external connection discussed.\n"
+    "- integrations: array of strings naming external systems to connect (e.g. 'ServiceNow via REST').\n"
+    "- latency: short statement of the latency/interaction need (e.g. 'realtime voice, p95 < 1.5s').\n"
+    "- scale: short statement of volume/concurrency (e.g. '~10k conversations/day, 50 concurrent').\n"
+    "- auth: how callers authenticate / identity handling (e.g. 'Entra ID SSO').\n"
+    "- residency: data-residency limits (e.g. 'EU data must stay in EU').\n"
+    "- compliance: regulatory/compliance regime named (e.g. 'GDPR', 'HIPAA').\n"
+    "- budget: cost/budget posture in their words, if stated.\n"
+    "- actors: array of who uses or is affected by the system.\n"
+    "- success_metrics: array of {name, target, measurement} for measurable success they described.\n"
+    "- decisions: array of {decision, choice, rationale} for notable technical decisions they settled "
+    "that don't fit a field above (e.g. build-vs-buy, rollout strategy).\n"
+    "- summary: 2-3 sentence trace of what the interview established.\n\n"
+    "Output STRICT JSON ONLY (no markdown, no prose) with keys: axes (object of slot->enum value), "
+    "extras (object of the 3 enterprise slots -> enum value), deep (object with the Part B fields "
+    "you could fill). Use only allowed enum values; omit anything unknown."
+)
+
+
+def _clean_extract(out):
+    """Validate the extraction: keep only legal enum values for the 13 slots, sanitize deep fields
+    (drop illegal tool types / hosting / topology), and coerce shapes so the composer stays safe.
+
+    Robust to bucket confusion — models often dump the deep fields into `extras` (or the enterprise
+    slots into `axes`). Slot keys and deep-field keys are disjoint, so we merge all three buckets and
+    classify each key by name rather than trusting where the model put it."""
+    d = {}
+    for bucket in ("axes", "extras", "deep"):
+        b = out.get(bucket)
+        if isinstance(b, dict):
+            d.update(b)
+
+    axes, extras = {}, {}
+    for k, v in d.items():
+        if k in BY_AXIS and any(c["value"] == v for c in BY_AXIS[k]["choices"]):
+            (axes if k in AXES else extras)[k] = v
+
+    deep = {}
+    if d.get("hosting") in _HOSTING:
+        deep["hosting"] = d["hosting"]
+    if d.get("topology_pattern") in _TOPOLOGY:
+        deep["topology_pattern"] = d["topology_pattern"]
+    tools = []
+    for t in d.get("tools") or []:
+        if isinstance(t, dict) and t.get("name") and t.get("type") in _TOOL_TYPES:
+            tools.append({"name": str(t["name"])[:80], "type": t["type"],
+                          "purpose": str(t.get("purpose") or "").strip()[:200] or str(t["name"])})
+    if tools:
+        deep["tools"] = tools[:12]
+    metrics = []
+    for m in d.get("success_metrics") or []:
+        if isinstance(m, dict) and m.get("name") and m.get("target"):
+            metrics.append({"name": str(m["name"])[:120], "target": str(m["target"])[:120],
+                            "measurement": str(m.get("measurement") or "").strip()[:200]})
+    if metrics:
+        deep["success_metrics"] = metrics[:6]
+    decisions = []
+    for dc in d.get("decisions") or []:
+        if isinstance(dc, dict) and dc.get("decision") and dc.get("choice"):
+            decisions.append({"decision": str(dc["decision"])[:120], "choice": str(dc["choice"])[:200],
+                              "rationale": str(dc.get("rationale") or "").strip()[:300]})
+    if decisions:
+        deep["decisions"] = decisions[:8]
+    for key in ("latency", "scale", "auth", "residency", "compliance", "budget", "summary"):
+        v = d.get(key)
+        if isinstance(v, str) and v.strip():
+            deep[key] = v.strip()[:400]
+    integ = [str(a).strip()[:80] for a in (d.get("integrations") or []) if str(a).strip()]
+    if integ:
+        deep["integrations"] = integ[:10]
+    actors = [str(a).strip()[:80] for a in (d.get("actors") or []) if str(a).strip()]
+    if actors:
+        deep["actors"] = actors[:8]
+    return {"axes": axes, "extras": extras, "deep": deep}
+
+
+def _fmt_transcript(transcript):
+    """Render the [{role,text}] turn list into a compact 'User:/Interviewer:' script for the prompt."""
+    lines = []
+    for turn in transcript or []:
+        if not isinstance(turn, dict):
+            continue
+        role = "User" if turn.get("role") in ("user", "You") else "Interviewer"
+        text = (turn.get("text") or "").strip()
+        if text:
+            lines.append(f"{role}: {text}")
+    return "\n".join(lines)
+
+
+def extract(intent, transcript, timeout=60):
+    """Distill a spoken-interview transcript into {axes, extras, deep}. Reuses the GitHub Models chat
+    plumbing. Raises on network/parse failure so the caller can fall back to a thin compose."""
+    script = _fmt_transcript(transcript)
+    user = (
+        "STARTING INTENT (typed before the call):\n" + (intent or "").strip()
+        + "\n\nTRANSCRIPT:\n" + (script or "(no speech captured)")
+        + "\n\nExtract the design brief now. Respond with the strict JSON object."
+    )
+    messages = [
+        {"role": "system", "content": _EXTRACT_SYSTEM.replace("{catalog}", _slot_catalog())},
+        {"role": "user", "content": user},
+    ]
+    t = time.time()
+    out = _clean_extract(_parse(_chat(messages, temperature=0.2, max_tokens=1200, timeout=timeout)))
+    out["_ms"] = int((time.time() - t) * 1000)
+    return out

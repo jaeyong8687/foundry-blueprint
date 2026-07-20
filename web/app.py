@@ -28,9 +28,10 @@ sys.path.insert(0, str(SKILL / "scripts"))
 
 import validate as V  # noqa: E402
 import render_blueprint as RB  # noqa: E402
-from compose import match, compose  # noqa: E402
+from compose import match, compose, augment  # noqa: E402
 from questions import QUESTIONS, AXES, EXTRA_KEYS, BY_AXIS  # noqa: E402
 import llm  # noqa: E402  — adaptive LLM interviewer (GitHub Models), with a scripted fallback
+import voice  # noqa: E402  — Azure Foundry realtime voice interviewer (gpt-realtime), optional
 
 ALL_KEYS = AXES + EXTRA_KEYS  # the 13 design slots compose consumes (10 structural + 3 enterprise)
 # The design-critical shape floor. The interview length is adaptive, but it never finishes until
@@ -73,6 +74,8 @@ def _finish(s):
     extras = {k: v for k, v in slots.items() if k in EXTRA_KEYS and v}
     matched, why = match(axes)
     bp, flagged = compose(s["intent"], axes, matched, extras)
+    if s.get("_deep"):  # voice interview: layer the deep findings (hosting, tools/MCP, …) on top
+        bp = augment(bp, s["_deep"], flagged)
     errors = V.validate(bp)
     markdown = RB.R(bp)
     s["blueprint"] = bp  # keep server-side so approve/deploy operate on the same artifact
@@ -440,9 +443,78 @@ def deploy():
                     "dryrun": bool(os.environ.get("BLUEPRINT_DEPLOY_DRYRUN"))})
 
 
+# --- voice interview (Azure Foundry realtime, gpt-realtime) --------------------------------------
+
+@app.get("/api/voice/config")
+def voice_config():
+    return jsonify(voice.public_config())
+
+
+@app.post("/api/voice/token")
+def voice_token():
+    """Start a voice interview: create a session, mint an ephemeral realtime token whose session
+    carries the deep interviewer instructions, and (in parallel) name the interview."""
+    intent = (request.json or {}).get("intent", "").strip()
+    if not intent:
+        return jsonify({"error": "먼저 무엇을 만들고 싶은지 알려주세요."}), 400
+    if not voice.available():
+        return jsonify({"error": "voice_unconfigured"}), 503
+    sid = uuid.uuid4().hex[:12]
+    s = {"intent": intent, "answers": {}, "slots": {k: None for k in ALL_KEYS},
+         "history": [], "mode": "voice"}
+    SESSIONS[sid] = s
+
+    box = {}
+
+    def _make_title():
+        try:
+            box["t"] = llm.title(intent) if llm.available() else ""
+        except Exception:  # noqa: BLE001 — any failure just falls back to the deterministic title
+            box["t"] = ""
+
+    th = threading.Thread(target=_make_title, daemon=True)
+    th.start()
+    try:
+        tok = voice.mint_token(intent)
+    except Exception as e:  # noqa: BLE001 — surface a clean error; the client falls back to text
+        return jsonify({"error": "voice_token_failed", "detail": str(e)[:200]}), 502
+    th.join(timeout=6)
+    s["title"] = (box.get("t") or "").strip() or _fallback_title(intent)
+    cfg = voice.public_config()
+    return jsonify({"sid": sid, "token": tok["value"], "expires_at": tok.get("expires_at"),
+                    "calls_url": cfg["calls_url"], "deployment": cfg["deployment"],
+                    "voice": cfg["voice"], "title": s["title"]})
+
+
+@app.post("/api/voice/finish")
+def voice_finish():
+    """End of the spoken interview: extract the transcript into design slots + deep findings, then
+    run the same deterministic compose+validate+render path the text interview finishes through."""
+    body = request.json or {}
+    sid = body.get("sid")
+    transcript = body.get("transcript") or []
+    s = SESSIONS.get(sid)
+    if not s:
+        return jsonify({"error": "Session expired — start over."}), 400
+    try:
+        ex = llm.extract(s["intent"], transcript)
+    except Exception:  # noqa: BLE001 — extraction failed; still compose a thin, honest blueprint
+        ex = {"axes": {}, "extras": {}, "deep": {}}
+    for k, v in {**ex.get("axes", {}), **ex.get("extras", {})}.items():
+        if k in s["slots"]:
+            s["slots"][k] = v
+    s["_deep"] = ex.get("deep") or {}
+    payload = _finish(s)
+    payload["title"] = s.get("title", "")
+    payload["extracted"] = {"axes": ex.get("axes", {}), "extras": ex.get("extras", {}),
+                            "deep_keys": sorted((ex.get("deep") or {}).keys())}
+    return jsonify(payload)
+
+
 @app.get("/api/config")
 def config():
-    return jsonify({"dryrun": bool(os.environ.get("BLUEPRINT_DEPLOY_DRYRUN"))})
+    return jsonify({"dryrun": bool(os.environ.get("BLUEPRINT_DEPLOY_DRYRUN")),
+                    "voice": voice.public_config()})
 
 
 @app.get("/api/deploy/status")
