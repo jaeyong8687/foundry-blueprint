@@ -269,6 +269,35 @@ def approve():
                     "saved": str(bp_path.relative_to(SKILL))})
 
 
+@app.post("/api/blueprint/sync")
+def blueprint_sync():
+    """MD is the source of truth: re-derive the structured blueprint JSON from the edited Markdown,
+    re-validate, and hand back the swapped-in design. The edited Markdown stays the canonical doc,
+    and editing reopens review — the design must be re-approved before it can deploy."""
+    body = request.json or {}
+    sid = body.get("sid")
+    md = (body.get("markdown") or "").strip()
+    s = SESSIONS.get(sid)
+    if not s or "blueprint" not in s:
+        return jsonify({"error": "Session expired — start over."}), 400
+    if not md:
+        return jsonify({"error": "empty", "detail": "The blueprint document is empty."}), 400
+    if not llm.available():
+        return jsonify({"error": "no_llm",
+                        "detail": "The LLM isn't configured — can't sync edits into the design."}), 503
+    try:
+        bp = llm.sync_from_markdown(md, s["blueprint"])
+    except Exception as e:  # noqa: BLE001 — keep the old JSON as truth; report the failure cleanly
+        return jsonify({"error": "sync_failed", "detail": str(e)[:200]}), 502
+    bp.setdefault("meta", {})["status"] = "draft"  # edits reopen review — must re-approve to deploy
+    errors = V.validate(bp)
+    if errors:
+        return jsonify({"error": "invalid", "errors": errors,
+                        "detail": "Your edits produced an invalid design — adjust the doc and sync again."}), 422
+    s["blueprint"] = bp
+    return jsonify({"ok": True, "blueprint": bp, "markdown": md, "valid": True, "errors": []})
+
+
 _URL_RE = re.compile(r"https://[^\s\"'<>)]+")
 
 

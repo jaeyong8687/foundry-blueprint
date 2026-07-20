@@ -351,3 +351,68 @@ def extract(intent, transcript, timeout=60):
     out = _clean_extract(_parse(_chat(messages, temperature=0.2, max_tokens=1200, timeout=timeout)))
     out["_ms"] = int((time.time() - t) * 1000)
     return out
+
+
+_SYNC_SYSTEM = (
+    "You maintain a Microsoft Foundry agentic-system BLUEPRINT. A human just edited the Markdown "
+    "review document; the MARKDOWN IS THE SOURCE OF TRUTH. Update the blueprint JSON so it reflects "
+    "the edited Markdown — change what the edits imply and preserve everything else. The CURRENT JSON "
+    "below is already valid: use it as the exact structural template. Keep the same shape and every "
+    "required field, mirror its top-level keys EXACTLY (never nest one top-level section inside "
+    "another), reuse existing IDs (never invent IDs that break references), and add NO new keys. "
+    "Use ONLY these enum values where they apply:\n"
+    "- deployment.target_platform: container_apps | app_service | aks | functions | foundry_hosted | other\n"
+    "- topology.pattern: single_agent | supervisor_specialists | sequential_pipeline | "
+    "concurrent_aggregation | handoff_network | reflection | other\n"
+    "- agents[].tools[].type: function | mcp | openapi | knowledge | code_interpreter | sub_agent | builtin\n"
+    "- intent.constraints[].kind: regulatory | data_residency | budget | model_availability | latency | "
+    "language | integration | security | other\n"
+    "If the Markdown asks for something these can't express, keep the closest legal value and record the "
+    "intent in the nearest free-text field (a decision rationale, a constraint note, or meta.open_items). "
+    "Output STRICT JSON ONLY: a single object {\"blueprint\": <the full updated blueprint object>}."
+)
+
+
+def _hoist_top_level(bp, expected):
+    """gpt-4o-mini sometimes nests a top-level section (e.g. governance) inside the previous one.
+    Deterministically restore the flat shape: any expected key missing at the root but present one
+    level down is hoisted back up. Only fills genuinely-missing roots, so valid output is untouched."""
+    if not isinstance(bp, dict):
+        return bp
+    for k in expected:
+        if k in bp:
+            continue
+        for sec in bp.values():
+            if isinstance(sec, dict) and k in sec:
+                bp[k] = sec.pop(k)
+                break
+    return bp
+
+
+def sync_from_markdown(md, current_bp, timeout=90):
+    """Re-derive the structured blueprint JSON from an edited Markdown doc (MD = source of truth).
+
+    Uses the current (already valid) JSON as the structural template plus a compact enum guide — not the
+    full 23KB schema — so the request stays inside the model endpoint's payload budget. Returns the
+    updated blueprint dict. Raises on network/parse failure so the caller can keep the old JSON.
+    """
+    top = ", ".join(current_bp.keys()) if isinstance(current_bp, dict) else ""
+    parts = [
+        {"role": "system", "content": _SYNC_SYSTEM},
+        {"role": "user", "content": (
+            "CURRENT blueprint JSON (structural template — edit values in place, keep the shape):\n"
+            + json.dumps(current_bp, ensure_ascii=False)
+            + "\n\nThe returned blueprint object MUST have EXACTLY these top-level keys and no others: "
+            + top + ". Never move a top-level section (topology, agents, decisions, governance, "
+            "evaluation, deployment, …) inside another one such as intent."
+            + "\n\nEDITED Markdown (the source of truth):\n" + (md or "")[:14000]
+            + "\n\nReturn the updated blueprint now as strict JSON {\"blueprint\": {...}}."
+        )},
+    ]
+    out = _parse(_chat(parts, temperature=0.1, max_tokens=4000, timeout=timeout))
+    bp = out.get("blueprint") if isinstance(out, dict) else None
+    if not isinstance(bp, dict):
+        raise ValueError("sync did not return a blueprint object")
+    if isinstance(current_bp, dict):
+        bp = _hoist_top_level(bp, list(current_bp.keys()))
+    return bp

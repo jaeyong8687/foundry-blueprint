@@ -131,11 +131,30 @@ fuzzy. Ask the follow-up a real architect would ask.
 STARTING INTENT (what they typed before the call — start from here, do not re-ask what's already \
 clear, open by confirming your read of it): {intent}
 
-CLOSING: When you genuinely understand the system — intent, agents/topology, hosting, tools/MCP, \
-data, latency, scale, model, cost, identity, compliance, and the main risks — give a short spoken \
-wrap-up of what you heard, and tell them to press the "End interview" button so you can turn it into \
-a blueprint. Do not output JSON or read structured data aloud; another step handles that.
+CLOSING: The moment you genuinely understand the system — intent, agents/topology, hosting, \
+tools/MCP, data, latency, scale, model, cost, identity, compliance, and the main risks — CALL the \
+`ready_to_build` function ONCE to signal you have enough. Then give a short spoken wrap-up of what \
+you heard, say you now have enough to draft the blueprint, and invite them to add anything or press \
+the "End interview" button. Do not output JSON or read structured data aloud; another step handles that.
 """
+
+# A function the interviewer calls the instant it has enough to draft a concrete blueprint. It is a
+# pure signal — the UI reacts by offering to wrap up; the caller still decides when to end.
+READY_TOOL = {
+    "type": "function",
+    "name": "ready_to_build",
+    "description": (
+        "Call ONCE, the moment you have enough to write a concrete blueprint for this agentic system "
+        "(intent, agents/topology, hosting, tools/MCP, data, latency, scale, model, cost, identity, "
+        "compliance, and the main risks are all clear enough). After calling it, tell the caller you "
+        "have enough and invite them to add anything or press the End interview button."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {"reason": {"type": "string", "description": "One short line on why it's enough."}},
+        "required": [],
+    },
+}
 
 
 def interview_instructions(intent):
@@ -158,9 +177,21 @@ def mint_token(intent, voice=None, timeout=20):
         "model": c["deployment"],
         "instructions": interview_instructions(intent),
         "audio": {
-            "input": {"transcription": {"model": "whisper-1"}},
+            "input": {
+                "transcription": {"model": "whisper-1"},
+                # Give the speaker room to finish a whole thought before the turn is committed, so a
+                # sentence arrives as ONE transcript piece and the agent doesn't cut in mid-sentence.
+                "turn_detection": {
+                    "type": "server_vad",
+                    "threshold": 0.5,
+                    "prefix_padding_ms": 300,
+                    "silence_duration_ms": 900,
+                },
+            },
             "output": {"voice": voice or c["voice"]},
         },
+        "tools": [READY_TOOL],
+        "tool_choice": "auto",
     }
     r = requests.post(
         url,

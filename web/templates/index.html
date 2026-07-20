@@ -94,16 +94,22 @@ function App() {
 
   // voice interview (Azure Foundry realtime, gpt-realtime)
   const [voiceOn, setVoiceOn] = useState(false);       // is realtime voice configured on the server?
+  const [typeMode, setTypeMode] = useState(false);     // intent screen: revealed the typed-interview panel?
   const [vStatus, setVStatus] = useState("idle");      // idle | connecting | live | ending | error
   const [vTurns, setVTurns] = useState([]);            // [{role:'user'|'agent', text}] committed turns
   const [vLive, setVLive] = useState("");              // assistant text streaming in for the current turn
   const [vSpeaking, setVSpeaking] = useState(null);    // 'user' | 'agent' | null — who holds the floor
   const [vErr, setVErr] = useState(null);
+  const [vReady, setVReady] = useState(false);         // interviewer signalled it has enough to build
 
   // blueprint / approval
   const [result, setResult] = useState(null);          // finish payload
   const [notice, setNotice] = useState(null);          // { intent, title, body }
   const [approved, setApproved] = useState(false);
+  const [editing, setEditing] = useState(false);       // editing the BLUEPRINT.md doc (MD = source of truth)
+  const [mdDraft, setMdDraft] = useState("");          // working copy of the doc while editing
+  const [syncing, setSyncing] = useState(false);       // re-deriving JSON from the edited doc
+  const [syncErr, setSyncErr] = useState(null);
 
   // deploy
   const [region, setRegion] = useState("eastus2");
@@ -147,6 +153,7 @@ function App() {
     if (d.done) {
       setResult(d);
       setStage("blueprint");
+      setEditing(false); setSyncErr(null); setApproved(false);
       setNotice(d.valid
         ? { intent: "success", title: "Valid draft blueprint generated.",
             body: "Review it below — sections marked ⚠️ still need your input before this is build-ready." }
@@ -198,8 +205,31 @@ function App() {
   function pushTurn(role, text) {
     text = (text || "").trim();
     if (!text) return;
-    vTurnsRef.current = [...vTurnsRef.current, { role, text }];
+    const arr = vTurnsRef.current;
+    const last = arr[arr.length - 1];
+    // A whole spoken thought can arrive as several transcription pieces; keep the same speaker's
+    // consecutive pieces as ONE turn so a sentence reads (and extracts) as one utterance.
+    if (last && last.role === role) {
+      const merged = { role, text: (last.text + " " + text).replace(/\s+/g, " ").trim() };
+      vTurnsRef.current = [...arr.slice(0, -1), merged];
+    } else {
+      vTurnsRef.current = [...arr, { role, text }];
+    }
     setVTurns(vTurnsRef.current);
+  }
+
+  function ackReady(callId) {
+    // The interviewer called ready_to_build — acknowledge so the model isn't left awaiting a tool
+    // result, and let it continue its spoken wrap-up. Pure signal; the caller still ends the call.
+    const dc = dcRef.current;
+    if (!dc || dc.readyState !== "open") return;
+    try {
+      if (callId) dc.send(JSON.stringify({
+        type: "conversation.item.create",
+        item: { type: "function_call_output", call_id: callId, output: "{\"acknowledged\":true}" },
+      }));
+      dc.send(JSON.stringify({ type: "response.create" }));
+    } catch (e) {}
   }
 
   function onDcMessage(ev) {
@@ -213,6 +243,11 @@ function App() {
     else if (t === "conversation.item.input_audio_transcription.completed") pushTurn("user", m.transcript);
     else if (t === "response.output_audio_transcript.delta") { vLiveRef.current += (m.delta || ""); setVLive(vLiveRef.current); }
     else if (t === "response.output_audio_transcript.done") { pushTurn("agent", m.transcript || vLiveRef.current); vLiveRef.current = ""; setVLive(""); }
+    else if (t === "response.function_call_arguments.done"
+             || (t === "response.output_item.done" && m.item && m.item.type === "function_call")) {
+      const name = m.name || (m.item && m.item.name);
+      if (name === "ready_to_build") { setVReady(true); ackReady(m.call_id || (m.item && m.item.call_id)); }
+    }
   }
 
   function teardownVoice() {
@@ -227,7 +262,7 @@ function App() {
 
   async function startVoice() {
     const t = intent.trim();   // optional seed — a cold start is fine; the interviewer opens by asking
-    setIntentErr(false); setVErr(null); setVTurns([]); vTurnsRef.current = [];
+    setIntentErr(false); setVErr(null); setVReady(false); setVTurns([]); vTurnsRef.current = [];
     vLiveRef.current = ""; setVLive(""); setVSpeaking(null);
     setStage("voice"); setVStatus("connecting");
 
@@ -333,6 +368,34 @@ function App() {
     a.click();
   }
 
+  function downloadMd() {
+    if (!result) return;
+    const blob = new Blob([result.markdown || ""], { type: "text/markdown" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = ((result.blueprint && result.blueprint.meta && result.blueprint.meta.id) || "blueprint") + ".blueprint.md";
+    a.click();
+  }
+
+  function startEdit() { setMdDraft(result ? (result.markdown || "") : ""); setSyncErr(null); setEditing(true); }
+  function cancelEdit() { setEditing(false); setSyncErr(null); }
+
+  async function syncEdit() {
+    if (!result || syncing) return;
+    setSyncing(true); setSyncErr(null);
+    const d = await post("/api/blueprint/sync", { sid, markdown: mdDraft });
+    setSyncing(false);
+    if (!d || d.error) {
+      setSyncErr((d && (d.detail || d.error)) || "Couldn't sync your edits into the design.");
+      return;
+    }
+    // MD is the source of truth: keep the user's doc, swap in the re-derived JSON, reopen review.
+    setResult({ ...result, blueprint: d.blueprint, markdown: d.markdown, valid: d.valid, errors: d.errors });
+    setApproved(false); setEditing(false);
+    setNotice({ intent: "success", title: "Design updated from your edits.",
+                body: "The JSON was re-derived from your document. Re-approve when it looks right." });
+  }
+
   const portalUrl = dUrl || "https://ai.azure.com";
 
   return html`
@@ -341,40 +404,48 @@ function App() {
       <div class="work"><div class=${"wrap" + (stage === "blueprint" || stage === "deploy" ? " wide" : "")}>
 
         ${stage === "intent" ? html`
-          <section class="panel hero stage">
-            <div class="phead">
-              <h2 class="ptitle">What do you want to build?</h2>
-              <p class="psub">Describe your intent in plain language.${voiceOn
-                ? " Blueprint talks it through with you — a real spoken interview that probes intent, architecture, and constraints — then designs a governed, rationale-bearing plan you can review and deploy."
-                : " Blueprint interviews you one question at a time, then designs a governed, rationale-bearing plan you can review and deploy."}</p>
-            </div>
-            <${VscTextarea} value=${intent}
-              onChange=${(e, d) => { setIntent(txt(e, d)); if (intentErr) setIntentErr(false); }}
-              placeholder="e.g. A voice agent that handles inbound customer complaint calls, resolves routine ones, and hands off risky cases to a human."
-              style=${{ width: "100%", minHeight: "104px" }} />
-            <div class="row mt16">
-              ${voiceOn ? html`
-                <${VscButton} appearance="primary" onClick=${startVoice}>
-                  <span class="micdot" aria-hidden="true"></span> Start voice interview
-                <//>
-                <${VscButton} appearance="secondary" onClick=${() => start()}>Type instead<//>
-                <span class="hint muted">a spoken conversation — just start talking, or jot a line first</span>
-              ` : html`
+          <section class="panel hero stage intent-hero">
+            ${!typeMode ? html`
+              <div class="phead center">
+                <h2 class="ptitle big">What agents do you want to build at Foundry?</h2>
+                <p class="psub">Blueprint interviews you, then designs a governed, deploy-ready plan.</p>
+              </div>
+              <div class="modechoice">
+                ${voiceOn ? html`
+                  <${VscButton} appearance="primary" class="modebtn" size="large" onClick=${startVoice}>
+                    <span class="micdot" aria-hidden="true"></span> Voice interview
+                  <//>` : null}
+                <${VscButton} appearance=${voiceOn ? "secondary" : "primary"} class="modebtn" size="large"
+                  onClick=${() => { setTypeMode(true); setIntentErr(false); }}>Type instead<//>
+              </div>
+              <div class="examples center">
+                ${EXAMPLES.map(ex => html`
+                  <button key=${ex.label} class="chip" type="button"
+                    onClick=${() => { setIntent(ex.text); setIntentErr(false); setTypeMode(true); }}>
+                    ${ex.label}
+                  </button>`)}
+              </div>
+            ` : html`
+              <div class="phead">
+                <button type="button" class="qback" onClick=${() => { setTypeMode(false); setIntentErr(false); }}>
+                  <span class="qback-i" aria-hidden="true">‹</span> Back
+                </button>
+                <h2 class="ptitle">Describe what you want to build</h2>
+                <p class="psub">A line or two is enough — Blueprint asks the rest.</p>
+              </div>
+              <${VscTextarea} value=${intent}
+                onChange=${(e, d) => { setIntent(txt(e, d)); if (intentErr) setIntentErr(false); }}
+                placeholder="e.g. A voice agent that handles inbound customer complaint calls, resolves routine ones, and hands off risky cases to a human."
+                style=${{ width: "100%", minHeight: "104px" }} />
+              <div class="row mt16">
                 <${VscButton} appearance="primary" onClick=${() => start()}>Start the interview →<//>
-                <span class="hint muted">or start from an example</span>
-              `}
-            </div>
-            <div class="examples">
-              ${EXAMPLES.map(ex => html`
-                <button key=${ex.label} class="chip" type="button"
-                  onClick=${() => { setIntent(ex.text); if (intentErr) setIntentErr(false); }}>
-                  ${ex.label}
-                </button>`)}
-            </div>
-            ${intentErr ? html`
-              <div class="mt16"><${VscMessageBar} intent="warning">
-                <${VscMessageBarBody}>Describe what you want to build first.<//>
-              <//></div>` : null}
+                ${voiceOn ? html`<${VscButton} appearance="secondary" onClick=${startVoice}>Or talk it through<//>` : null}
+              </div>
+              ${intentErr ? html`
+                <div class="mt16"><${VscMessageBar} intent="warning">
+                  <${VscMessageBarBody}>Describe what you want to build first.<//>
+                <//></div>` : null}
+            `}
           </section>` : null}
 
         ${stage === "voice" ? html`
@@ -431,11 +502,19 @@ function App() {
                     : "Your conversation transcript appears here as you talk."}</div>` : null}
               </div>
 
+              ${vReady ? html`
+                <div class="readybar" role="status">
+                  <span class="readybar-i" aria-hidden="true">✓</span>
+                  <span class="readybar-t">The interviewer has enough to draft your blueprint. Add anything else, or end when you're ready.</span>
+                </div>` : null}
+
               <div class="row voiceactions">
-                <${VscButton} appearance="primary" disabled=${vStatus !== "live"} onClick=${endVoice}>
-                  End interview → generate blueprint
+                <${VscButton} appearance=${vReady ? "primary" : "secondary"} disabled=${vStatus !== "live"} onClick=${endVoice}>
+                  ${vReady ? "End & build blueprint.md" : "End interview → generate blueprint"}
                 <//>
-                <span class="hint muted">end whenever you feel the interviewer understands your system</span>
+                <span class="hint muted">${vReady
+                  ? "your document is written from everything you covered"
+                  : "end whenever you feel the interviewer understands your system"}</span>
               </div>`}
           </section>` : null}
 
@@ -486,10 +565,14 @@ function App() {
                 <//>
               </div>` : null}
             <div class="row" style=${{ marginBottom: 14 }}>
-              <${VscButton} appearance="primary" disabled=${approved} onClick=${approve}>
+              <${VscButton} appearance="primary" disabled=${approved || editing} onClick=${approve}>
                 ${approved ? "✔ Approved" : "✔ Approve design"}<//>
-              <${VscButton} onClick=${download}>⭳ Download blueprint.json<//>
-              <${VscButton} onClick=${() => location.reload()}>↺ New<//>
+              ${!editing ? html`
+                <${VscButton} onClick=${startEdit}>✎ Edit document<//>
+                <${VscButton} onClick=${downloadMd}>⭳ blueprint.md<//>
+                <${VscButton} appearance="subtle" onClick=${download} title="Machine-readable copy">.json<//>
+                <${VscButton} appearance="subtle" onClick=${() => location.reload()}>↺ New<//>
+              ` : null}
               <span class="spacer"></span>
               <span class="pills">
                 ${result.patterns && result.patterns.length
@@ -498,7 +581,30 @@ function App() {
                 ${(result.flagged || []).map(f => html`<span key=${f} class="pill warn">⚠ ${f}</span>`)}
               </span>
             </div>
-            <${Blueprint} md=${result.markdown} />
+
+            ${editing ? html`
+              <div class="editbar">
+                <div class="editbar-note">
+                  <b>blueprint.md is the source of truth.</b> Edit it, then sync — the design JSON is re-derived from your document and reopens for approval.
+                </div>
+                <div class="row">
+                  <${VscButton} appearance="primary" disabled=${syncing} onClick=${syncEdit}>
+                    ${syncing ? html`<${Spinner} size="tiny" appearance="inverted" /> Syncing…` : "⟲ Sync to design"}
+                  <//>
+                  <${VscButton} appearance="secondary" disabled=${syncing} onClick=${cancelEdit}>Cancel<//>
+                </div>
+              </div>
+              ${syncErr ? html`
+                <div style=${{ margin: "0 0 12px" }}><${VscMessageBar} intent="warning">
+                  <${VscMessageBarBody}>${syncErr}<//>
+                <//></div>` : null}
+              <div class="mdedit">
+                <textarea class="mdinput" spellcheck="false" value=${mdDraft}
+                  onChange=${(e) => setMdDraft(e.target.value)}
+                  aria-label="Edit blueprint document"></textarea>
+                <div class="mdprev"><${Blueprint} md=${mdDraft} /></div>
+              </div>
+            ` : html`<${Blueprint} md=${result.markdown} />`}
           </section>` : null}
 
         ${approved ? html`

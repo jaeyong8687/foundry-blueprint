@@ -284,7 +284,57 @@ a:hover { text-decoration: underline; }
 .tempty { color: var(--bp-faint); font-size: 13px; text-align: center; padding: var(--bp-s5) 0; }
 .voiceactions { margin-top: var(--bp-s4); }
 
+/* ---------- ready-to-build banner (voice) ---------- */
+.readybar {
+  display: flex; align-items: flex-start; gap: 10px; margin-top: var(--bp-s4);
+  padding: 10px 14px; border: 1px solid var(--bp-ok); background: var(--bp-ok-soft);
+  border-radius: var(--bp-r-sm); color: var(--bp-ink); font-size: 13px;
+  animation: rise .28s var(--bp-ease) both;
+}
+.readybar-i { color: var(--bp-ok); font-weight: 700; line-height: 1.45; }
+.readybar-t { line-height: 1.45; }
+
+/* ---------- intent hero: mode choice ---------- */
+.intent-hero { text-align: center; }
+.phead.center { display: flex; flex-direction: column; align-items: center; margin-bottom: var(--bp-s6); }
+.ptitle.big {
+  font-size: 28px; letter-spacing: -.02em; line-height: 1.16; text-wrap: balance; max-width: 20ch;
+}
+.intent-hero .psub { max-width: 54ch; margin-top: 10px; }
+.modechoice { display: flex; gap: var(--bp-s3); justify-content: center; flex-wrap: wrap; }
+.modebtn { min-width: 210px; }
+.examples.center { justify-content: center; margin-top: var(--bp-s6); }
+
+/* ---------- blueprint.md editor ---------- */
+.editbar {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--bp-s4);
+  flex-wrap: wrap; margin-bottom: var(--bp-s3); padding: 12px 14px;
+  background: var(--bp-raised); border: 1px solid var(--bp-border); border-radius: var(--bp-r-sm);
+}
+.editbar-note { color: var(--bp-muted); font-size: 12.5px; line-height: 1.5; max-width: 60ch; }
+.editbar-note b { color: var(--bp-fg); font-weight: 600; }
+.mdedit {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--bp-s4); align-items: start;
+}
+.mdinput {
+  width: 100%; min-height: 62vh; resize: vertical; box-sizing: border-box;
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12.5px; line-height: 1.6; tab-size: 2;
+  color: var(--bp-fg); background: var(--bp-code);
+  border: 1px solid var(--bp-border-strong); border-radius: var(--bp-r-sm); padding: var(--bp-s4);
+}
+.mdinput:focus-visible {
+  outline: none; border-color: var(--bp-accent); box-shadow: 0 0 0 3px var(--bp-accent-soft);
+}
+.mdprev { max-height: 74vh; overflow-y: auto; }
+
 /* ---------- responsive ---------- */
+@media (max-width: 900px) {
+  .mdedit { grid-template-columns: 1fr; }
+  .mdinput { min-height: 40vh; }
+  .mdprev { max-height: none; }
+}
 @media (max-width: 640px) {
   .wrap { padding: var(--bp-s5) var(--bp-s4) var(--bp-s7); }
   .panel { padding: var(--bp-s5); }
@@ -294,6 +344,9 @@ a:hover { text-decoration: underline; }
   .deploybar .go { margin-left: 0; width: 100%; }
   .orb { width: 104px; height: 104px; }
   .transcript { max-height: 260px; }
+  .ptitle.big { font-size: 23px; }
+  .modechoice { flex-direction: column; align-items: stretch; }
+  .modebtn { min-width: 0; width: 100%; }
 }
 
 /* ---------- reduced motion ---------- */
