@@ -449,7 +449,9 @@ def deploy():
         return jsonify({"error": "Scaffold generation failed.", "detail": (r.stderr or "")[-800:]}), 500
     tree = sorted(str(p.relative_to(scaffold)) for p in scaffold.rglob("*")
                   if p.is_file() and "__pycache__" not in p.parts)
-    agents = [m["foundry_agent_name"] for m in bp["deployment"]["foundry"]["agent_mapping"]]
+    _fmap = (bp.get("deployment", {}).get("foundry", {}) or {}).get("agent_mapping")
+    agents = ([m["foundry_agent_name"] for m in _fmap] if _fmap
+              else [a["name"] for a in bp["agents"]])
 
     # Auto-detect the target subscription so the user doesn't have to supply one.
     sub = subprocess.run(["az", "account", "show", "--query", "id", "-o", "tsv"],

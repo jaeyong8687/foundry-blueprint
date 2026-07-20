@@ -316,7 +316,7 @@ def augment(bp, deep, flagged=None):
         target, label = _HOSTING_TARGET[hosting]
         dep = bp.setdefault("deployment", {})
         dep["target_platform"] = target
-        if target != "foundry_agents":  # foundry mapping only makes sense for foundry targets
+        if target not in ("foundry_agents", "foundry_hosted_agent"):  # keep the mapping for Foundry targets
             dep.pop("foundry", None)
         note = f"Runtime/host target: {label}."
         if target == "other":

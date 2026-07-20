@@ -51,7 +51,10 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
 
     agents = bp["agents"]
-    mapping = {m["agent_id"]: m["foundry_agent_name"] for m in bp["deployment"]["foundry"]["agent_mapping"]}
+    # Foundry agent names are optional in a valid blueprint (non-Foundry targets drop them, and an
+    # edited/synced doc may too). Fall back to each agent's own name — every use slugs it anyway.
+    _fmap = (bp.get("deployment", {}).get("foundry", {}) or {}).get("agent_mapping", []) or []
+    mapping = {m["agent_id"]: m["foundry_agent_name"] for m in _fmap}
 
     # 1. Dedup model deployments across agents -> ai-project.deployments[]
     models = {}
