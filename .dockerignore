@@ -1,0 +1,31 @@
+# Keep the build context small and free of secrets/scratch.
+.git
+.gitignore
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Secrets / local env (never bake into the image)
+.env
+.env.*
+!web/.env.example
+
+# Scratch render/scaffold output (regenerated at runtime)
+out/
+*.BLUEPRINT.md
+!blueprint/examples/*.BLUEPRINT.md
+.impeccable/
+
+# Deployment metadata / docs not needed in the image
+.azure/
+reviews/
+*.docx
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

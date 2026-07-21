@@ -453,13 +453,18 @@ def deploy():
     agents = ([m["foundry_agent_name"] for m in _fmap] if _fmap
               else [a["name"] for a in bp["agents"]])
 
-    # Auto-detect the target subscription so the user doesn't have to supply one.
-    sub = subprocess.run(["az", "account", "show", "--query", "id", "-o", "tsv"],
-                         capture_output=True, text=True)
-    subscription = (sub.stdout or "").strip()
-    if not subscription:
-        return jsonify({"error": "Could not detect an Azure subscription. Run `az login` (or "
-                                 "`azd auth login`) in a terminal first."}), 409
+    # Auto-detect the target subscription so the user doesn't have to supply one. In dry-run mode
+    # (the hosted public demo has no az/azd CLI) skip detection and use a placeholder id so the
+    # simulated deploy console still streams end to end instead of 409-ing here.
+    if os.environ.get("BLUEPRINT_DEPLOY_DRYRUN"):
+        subscription = "00000000-0000-0000-0000-000000000000"
+    else:
+        sub = subprocess.run(["az", "account", "show", "--query", "id", "-o", "tsv"],
+                             capture_output=True, text=True)
+        subscription = (sub.stdout or "").strip()
+        if not subscription:
+            return jsonify({"error": "Could not detect an Azure subscription. Run `az login` (or "
+                                     "`azd auth login`) in a terminal first."}), 409
 
     with _DLOCK:
         DEPLOYS[sid] = {"lines": [], "phase": "Starting", "done": False, "ok": False,

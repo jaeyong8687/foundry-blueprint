@@ -14,6 +14,7 @@ Auth: `gh auth token` (GitHub Models). SSL: `truststore` injects the OS trust st
 behind a corporate proxy whose root CA isn't in certifi's bundle.
 """
 import json
+import os
 import subprocess
 import time
 import urllib.request
@@ -36,14 +37,20 @@ _TOKEN = None  # cache the gh token for the process lifetime
 
 
 def token():
-    """The GitHub Models bearer token (from `gh auth token`), or None if unavailable."""
+    """The GitHub Models bearer token. Prefers the `GITHUB_TOKEN`/`GH_TOKEN` env var (how a hosted
+    container — e.g. the public demo — supplies it), and falls back to `gh auth token` locally. None
+    if unavailable, in which case callers degrade to the scripted interview bank."""
     global _TOKEN
     if _TOKEN is None:
-        try:
-            r = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=8)
-            _TOKEN = (r.stdout or "").strip()
-        except Exception:  # noqa: BLE001
-            _TOKEN = ""
+        env = (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip()
+        if env:
+            _TOKEN = env
+        else:
+            try:
+                r = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=8)
+                _TOKEN = (r.stdout or "").strip()
+            except Exception:  # noqa: BLE001
+                _TOKEN = ""
     return _TOKEN or None
 
 

@@ -1,0 +1,17 @@
+# Azure Developer CLI (azd) config — Blueprint web demo on Azure Container Apps.
+# https://aka.ms/azd
+name: foundry-blueprint
+metadata:
+  template: foundry-blueprint-web@0.1.0
+
+services:
+  web:
+    # Build context is the repo root: web/ imports from blueprint/, scripts/, patterns/.
+    project: .
+    language: docker
+    host: containerapp
+    docker:
+      path: web/Dockerfile
+      context: .
+      # Docker isn't installed on the build machine — let ACR build the image server-side.
+      remoteBuild: true
