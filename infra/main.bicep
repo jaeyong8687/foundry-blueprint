@@ -15,6 +15,19 @@ param location string
 @description('Optional GitHub Models token for the adaptive LLM interview. Leave empty to run the demo with the scripted interview fallback (no secret).')
 param githubToken string = ''
 
+@description('Azure OpenAI realtime endpoint for the voice interview. Empty disables voice.')
+param azureVoiceEndpoint string = ''
+
+@description('Azure OpenAI realtime deployment name for voice. Empty disables voice.')
+param azureVoiceDeployment string = ''
+
+@description('Realtime output voice name (optional; the app defaults to "marin").')
+param azureVoiceVoice string = ''
+
+@secure()
+@description('Azure OpenAI realtime API key for voice. Empty disables voice.')
+param azureVoiceKey string = ''
+
 var tags = { 'azd-env-name': environmentName }
 
 resource rg 'Microsoft.Resources/resourceGroups@2023-07-01' = {
@@ -31,6 +44,10 @@ module resources './modules/resources.bicep' = {
     location: location
     tags: tags
     githubToken: githubToken
+    azureVoiceEndpoint: azureVoiceEndpoint
+    azureVoiceDeployment: azureVoiceDeployment
+    azureVoiceVoice: azureVoiceVoice
+    azureVoiceKey: azureVoiceKey
   }
 }
 

@@ -18,6 +18,22 @@ param githubToken string = ''
 @description('Container image for the web service. azd overwrites this on `azd deploy`; the placeholder lets `azd provision` succeed before the image exists.')
 param webImageName string = ''
 
+@description('Azure OpenAI realtime endpoint for the voice interview (e.g. https://<res>.services.ai.azure.com). Empty disables voice — the UI falls back to text.')
+param azureVoiceEndpoint string = ''
+
+@description('Azure OpenAI realtime deployment name for voice. Empty disables voice.')
+param azureVoiceDeployment string = ''
+
+@description('Realtime output voice name (optional; the app defaults to "marin").')
+param azureVoiceVoice string = ''
+
+@secure()
+@description('Azure OpenAI realtime API key for voice. Empty disables voice.')
+param azureVoiceKey string = ''
+
+// Voice turns on only when endpoint + deployment + key are all supplied — mirrors voice.available().
+var voiceConfigured = !empty(azureVoiceEndpoint) && !empty(azureVoiceDeployment) && !empty(azureVoiceKey)
+
 // Short, deterministic suffix for globally/locally unique names.
 var resourceSuffix = take(uniqueString(subscription().id, environmentName, location), 6)
 var placeholderImage = 'mcr.microsoft.com/azuredocs/containerapps-helloworld:latest'
@@ -35,6 +51,12 @@ var secrets = concat(
       value: githubToken
     }
   ],
+  voiceConfigured ? [
+    {
+      name: 'azure-voice-key'
+      value: azureVoiceKey
+    }
+  ] : [],
   [
     {
       name: 'acr-password'
@@ -50,7 +72,17 @@ var baseEnv = [
 var tokenEnv = empty(githubToken) ? [] : [
   { name: 'GITHUB_TOKEN', secretRef: 'github-token' }
 ]
-var containerEnv = concat(baseEnv, tokenEnv)
+// Voice env: endpoint/deployment/voice are plain; the key is referenced from the secret above.
+var voicePlainEnv = voiceConfigured ? concat([
+  { name: 'AZURE_VOICE_ENDPOINT', value: azureVoiceEndpoint }
+  { name: 'AZURE_VOICE_DEPLOYMENT', value: azureVoiceDeployment }
+], empty(azureVoiceVoice) ? [] : [
+  { name: 'AZURE_VOICE_VOICE', value: azureVoiceVoice }
+]) : []
+var voiceKeyEnv = voiceConfigured ? [
+  { name: 'AZURE_VOICE_KEY', secretRef: 'azure-voice-key' }
+] : []
+var containerEnv = concat(baseEnv, tokenEnv, voicePlainEnv, voiceKeyEnv)
 
 // --- Observability ------------------------------------------------------------------------------
 resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {

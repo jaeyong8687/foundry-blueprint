@@ -10,6 +10,18 @@
     },
     "githubToken": {
       "value": "${GITHUB_TOKEN}"
+    },
+    "azureVoiceEndpoint": {
+      "value": "${AZURE_VOICE_ENDPOINT}"
+    },
+    "azureVoiceDeployment": {
+      "value": "${AZURE_VOICE_DEPLOYMENT}"
+    },
+    "azureVoiceVoice": {
+      "value": "${AZURE_VOICE_VOICE}"
+    },
+    "azureVoiceKey": {
+      "value": "${AZURE_VOICE_KEY}"
     }
   }
 }
